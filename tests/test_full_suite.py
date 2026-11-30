@@ -74,17 +74,17 @@ def test_tight_sl_and_lots():
     }, index=dates)
     
     # Check max allowed SL points
-    assert settings.OPTION_MAX_SL_POINTS <= 3.5, f"Expected <= 3.5, got {settings.OPTION_MAX_SL_POINTS}"
+    assert settings.OPTION_MAX_SL_POINTS <= 5.5, f"Expected <= 5.5, got {settings.OPTION_MAX_SL_POINTS}"
     assert settings.MAX_OPTION_LOTS == 1, f"Expected 1 lot, got {settings.MAX_OPTION_LOTS}"
     
-    # If entry is 112.2, option risk is 3.0 -> SL is 109.2
+    # If entry is 112.2, option risk is 5.0 -> SL is 107.2
     entry_price = 112.2
     max_risk = settings.OPTION_MAX_SL_POINTS
     sl = entry_price - max_risk
     lot_size = settings.OPTION_LOT_SIZE
     max_loss = max_risk * lot_size
-    print(f" [PASS] Tight SL test: Entry {entry_price} -> SL {sl:.1f} (Risk {max_risk} pts). Max loss on 1 lot: Rs. {max_loss:.2f}")
-    assert max_loss <= 90.0, f"Max loss too high: {max_loss}"
+    print(f" [PASS] Sweet-Spot SL test: Entry {entry_price} -> SL {sl:.1f} (Risk {max_risk} pts). Max loss on 1 lot: Rs. {max_loss:.2f}")
+    assert max_loss <= 130.0, f"Max loss too high: {max_loss}"
 
 if __name__ == "__main__":
     test_opening_filter()

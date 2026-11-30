@@ -78,7 +78,7 @@ INDEX_SYMBOL = "^NSEI"            # Nifty 50 Spot Index
 OPTION_LOT_SIZE = 25              # Standard Nifty 50 Lot Size
 ATM_STRIKE_STEP = 50              # Nifty strikes are every 50 points (e.g. 25000, 25050)
 OPTION_DELTA = 0.5                # Delta for ATM options
-OPTION_MAX_SL_POINTS = float(os.getenv("OPTION_MAX_SL_POINTS", 3.0))  # Ultra-tight 2-4 points initial SL (strictly limits loss)
+OPTION_MAX_SL_POINTS = float(os.getenv("OPTION_MAX_SL_POINTS", 5.0))  # Optimal 5.0 points initial SL (gives breathing room, max Rs. 125 risk on 1 lot)
 MAX_OPTION_LOTS = int(os.getenv("MAX_OPTION_LOTS", 1))                # Strict 1 lot (25 qty) cap to prevent oversized losses
 
 # Watchlist for Equity or Index

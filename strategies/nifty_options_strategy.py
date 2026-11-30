@@ -79,10 +79,10 @@ class NiftyOptionsStrategy:
         # Calculate Option Stop-Loss & Target using Delta (0.5 for ATM)
         index_risk = abs(spot_price - index_sl)
         raw_option_risk = round(index_risk * self.config.OPTION_DELTA, 1)
-        # Tight Risk Control: Cap initial SL strictly to 2.5 - 3.0 points (user requirement: 2 to 5 points max behind entry)
-        max_allowed_sl_points = getattr(self.config, "OPTION_MAX_SL_POINTS", 3.0)
+        # Tight Risk Control: Cap initial SL strictly to 5.0 points (max Rs. 125 risk on 1 lot)
+        max_allowed_sl_points = getattr(self.config, "OPTION_MAX_SL_POINTS", 5.0)
         option_risk = min(raw_option_risk, max_allowed_sl_points)
-        option_risk = max(2.0, option_risk)
+        option_risk = max(3.0, option_risk)
 
         option_sl = round(max(5.0, option_entry_price - option_risk), 1)
         option_target = round(option_entry_price + (option_risk * self.config.RISK_REWARD_RATIO), 1)
