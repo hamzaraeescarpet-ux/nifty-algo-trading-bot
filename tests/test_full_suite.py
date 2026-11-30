@@ -86,10 +86,35 @@ def test_tight_sl_and_lots():
     print(f" [PASS] Sweet-Spot SL test: Entry {entry_price} -> SL {sl:.1f} (Risk {max_risk} pts). Max loss on 1 lot: Rs. {max_loss:.2f}")
     assert max_loss <= 130.0, f"Max loss too high: {max_loss}"
 
+def test_breakout_volume_and_cooldown():
+    # 1. Test Cooldown
+    rm = RiskManager()
+    exit_time = datetime(2026, 11, 30, 9, 53, 19)
+    rm.register_trade_exit(exit_time)
+    
+    # 09:56:23 (3 mins later) should be BLOCKED by 7-minute cooldown
+    time_956 = datetime(2026, 11, 30, 9, 56, 23)
+    can_trade, reason = rm.can_open_trade(0, current_time=time_956)
+    assert not can_trade, f"Expected cooldown block at 09:56, got {can_trade}"
+    print(f" [PASS] Cooldown correctly blocked rapid re-entry at 09:56: {reason}")
+    
+    # 10:01:00 (8 mins later) should be ALLOWED
+    time_1001 = datetime(2026, 11, 30, 10, 1, 0)
+    can_trade, reason = rm.can_open_trade(0, current_time=time_1001)
+    assert can_trade, f"Expected allowed at 10:01, got {can_trade}"
+    print(f" [PASS] Cooldown correctly allowed fresh setup at 10:01: {reason}")
+    
+    # 2. Test Volume & Breakout settings
+    assert settings.USE_ORB_BREAKOUT is True
+    assert settings.USE_VOLUME_FILTER is True
+    assert settings.VOLUME_SPIKE_MULTIPLIER >= 1.10
+    print(" [PASS] ORB Breakout and Institutional Volume filters verified active!")
+
 if __name__ == "__main__":
     test_opening_filter()
     test_htf_trend_filter()
     test_tight_sl_and_lots()
+    test_breakout_volume_and_cooldown()
     test_kotak_ltp_live()
     print("\nALL VERIFICATION TESTS COMPLETED SUCCESSFULLY!")
     test_kotak_ltp_live()

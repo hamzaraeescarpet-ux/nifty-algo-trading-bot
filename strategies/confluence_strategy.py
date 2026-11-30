@@ -63,6 +63,12 @@ class ConfluenceStrategy:
         df['MACD_Signal'] = macd_df['MACD_Signal']
         df['MACD_Hist'] = macd_df['MACD_Hist']
         
+        # 8. Volume Moving Average (20-period VMA for Institutional Surge Filter)
+        if 'Volume' in df.columns:
+            df['Volume_MA'] = df['Volume'].rolling(window=20, min_periods=3).mean().fillna(df['Volume'])
+        else:
+            df['Volume_MA'] = 1.0
+        
         return df
 
     def get_higher_timeframe_trend(self, df: pd.DataFrame) -> str:
@@ -145,6 +151,47 @@ class ConfluenceStrategy:
         # Check Higher Timeframe (15m) Trend Alignment
         htf_trend = self.get_higher_timeframe_trend(df) if getattr(self.config, "USE_HTF_TREND_FILTER", True) else "NEUTRAL"
 
+        # Check Institutional Volume Confirmation
+        use_volume_filter = getattr(self.config, "USE_VOLUME_FILTER", True)
+        vol_multiplier = getattr(self.config, "VOLUME_SPIKE_MULTIPLIER", 1.15)
+        curr_vol = float(curr.get('Volume', 0))
+        vol_ma = float(curr.get('Volume_MA', 1))
+        prev_vol = float(prev.get('Volume', 0))
+
+        has_healthy_volume = True
+        if use_volume_filter and vol_ma > 0 and curr_vol > 0:
+            # Volume must be at least 1.15x of 20-period VMA OR expanding over previous candle
+            has_healthy_volume = (curr_vol >= (vol_multiplier * vol_ma)) or (curr_vol >= prev_vol * 1.05)
+
+        # Check Key Level / Opening Range Breakout (ORB & Day High/Low)
+        use_orb = getattr(self.config, "USE_ORB_BREAKOUT", True)
+        is_breakout_long = True
+        is_breakout_short = True
+
+        if use_orb and len(df) >= 12:
+            if isinstance(df.index, pd.DatetimeIndex):
+                curr_date = df.index[-1].date()
+                session_candles = df[df.index.date == curr_date]
+                if len(session_candles) >= 3:
+                    past_session = session_candles.iloc[:-1]
+                    session_high = past_session['High'].max() if not past_session.empty else curr['High']
+                    session_low = past_session['Low'].min() if not past_session.empty else curr['Low']
+                    
+                    orb_candles = session_candles.between_time("09:15", "09:30")
+                    orb_high = orb_candles['High'].max() if not orb_candles.empty else session_high
+                    orb_low = orb_candles['Low'].min() if not orb_candles.empty else session_low
+                    
+                    # For CE: Close must break ORB High or be near/above Day High
+                    is_breakout_long = (close >= orb_high) or (close >= session_high * 0.9992)
+                    # For PE: Close must break ORB Low or be near/below Day Low
+                    is_breakout_short = (close <= orb_low) or (close <= session_low * 1.0008)
+            else:
+                lookback = df.iloc[-21:-1] if len(df) >= 21 else df.iloc[:-1]
+                rolling_high = lookback['High'].max()
+                rolling_low = lookback['Low'].min()
+                is_breakout_long = (close >= rolling_high * 0.9995)
+                is_breakout_short = (close <= rolling_low * 1.0005)
+
         # --- BUY (LONG / CALL CE) CONDITIONS ---
         # 1. Supertrend is Green
         # 2. Price > VWAP
@@ -174,6 +221,14 @@ class ConfluenceStrategy:
             if getattr(self.config, "USE_HTF_TREND_FILTER", True) and htf_trend == "BEARISH":
                 return None
 
+            # Institutional Volume Confirmation: Reject low-volume retail fakeouts
+            if not has_healthy_volume:
+                return None
+
+            # Key Level / Breakout Confirmation: Reject chop trades inside the middle of day range
+            if not is_breakout_long:
+                return None
+
             stop_loss = round(close - (self.config.ATR_SL_MULTIPLIER * atr), 2)
             risk = close - stop_loss
             target = round(close + (self.config.RISK_REWARD_RATIO * risk), 2)
@@ -189,7 +244,7 @@ class ConfluenceStrategy:
                 "supertrend": round(curr['Supertrend'], 2),
                 "vwap": round(curr['VWAP'], 2),
                 "htf_trend": htf_trend,
-                "reason": f"Bullish Confluence: ST Green + VWAP + EMA 20>50 + ADX {adx:.1f} + HTF {htf_trend}"
+                "reason": f"Bullish Breakout Confluence: ST Green + VWAP + EMA 20>50 + ADX {adx:.1f} + Vol Surge + HTF {htf_trend}"
             }
 
         # --- SELL (SHORT / PUT PE) CONDITIONS ---
@@ -221,6 +276,14 @@ class ConfluenceStrategy:
             if getattr(self.config, "USE_HTF_TREND_FILTER", True) and htf_trend == "BULLISH":
                 return None
 
+            # Institutional Volume Confirmation: Reject low-volume retail fakeouts
+            if not has_healthy_volume:
+                return None
+
+            # Key Level / Breakout Confirmation: Reject chop trades inside the middle of day range
+            if not is_breakout_short:
+                return None
+
             stop_loss = round(close + (self.config.ATR_SL_MULTIPLIER * atr), 2)
             risk = stop_loss - close
             target = round(close - (self.config.RISK_REWARD_RATIO * risk), 2)
@@ -236,7 +299,7 @@ class ConfluenceStrategy:
                 "supertrend": round(curr['Supertrend'], 2),
                 "vwap": round(curr['VWAP'], 2),
                 "htf_trend": htf_trend,
-                "reason": f"Bearish Confluence: ST Red + VWAP + EMA 20<50 + ADX {adx:.1f} + HTF {htf_trend}"
+                "reason": f"Bearish Breakdown Confluence: ST Red + VWAP + EMA 20<50 + ADX {adx:.1f} + Vol Surge + HTF {htf_trend}"
             }
 
         return None

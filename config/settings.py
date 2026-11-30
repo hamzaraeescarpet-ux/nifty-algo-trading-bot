@@ -31,7 +31,7 @@ INITIAL_CAPITAL = float(os.getenv("INITIAL_CAPITAL", 100000.0))  # ₹1,00,000 S
 RISK_PER_TRADE_PERCENT = float(os.getenv("RISK_PER_TRADE_PERCENT", 1.0))  # 1% risk per trade of total capital
 MAX_DAILY_LOSS_PERCENT = float(os.getenv("MAX_DAILY_LOSS_PERCENT", 2.0))  # 2% Circuit Breaker (stops trading if hit)
 MAX_OPEN_POSITIONS = int(os.getenv("MAX_OPEN_POSITIONS", 1))  # Strict 1 active trade at a time
-COOLDOWN_MINUTES = int(os.getenv("COOLDOWN_MINUTES", 0))  # Anti-whipsaw cooldown disabled (0 mins) as requested
+COOLDOWN_MINUTES = int(os.getenv("COOLDOWN_MINUTES", 7))  # 7-minute cooldown prevents rapid-fire re-entries in same zone
 MAX_DAILY_TRADES = int(_adaptive.get("max_daily_trades", 3))  # Self-learned daily trade limit (prevents overtrading)
 RISK_REWARD_RATIO = float(_adaptive.get("risk_reward_ratio", os.getenv("RISK_REWARD_RATIO", 1.8)))  # Adaptive Target
 BREAKEVEN_R_RATIO = float(_adaptive.get("breakeven_r_ratio", 0.6))  # Adaptive Breakeven Trigger
@@ -71,6 +71,11 @@ MARKET_CLOSE_TIME = "15:30"
 # --- MULTI-TIMEFRAME (MTF) TREND FILTER ---
 HIGHER_TIMEFRAME = "15m"      # 15m Trend Alignment prevents counter-trend trap trades
 USE_HTF_TREND_FILTER = True   # Never buy CE when 15m is Bearish, never buy PE when 15m is Bullish
+
+# --- INSTITUTIONAL BREAKOUT & VOLUME SURGE (Big Runner Filters) ---
+USE_ORB_BREAKOUT = True          # Only enter on Breakout above Opening Range/Day High (CE) or below Opening Range/Day Low (PE)
+USE_VOLUME_FILTER = True         # Institutional Volume Confirmation (filters low volume retail fakeouts)
+VOLUME_SPIKE_MULTIPLIER = 1.15   # Volume must be at least 1.15x of 20-period moving average volume
 
 # --- DEFAULT WATCHLIST & INSTRUMENTS ---
 TRADE_OPTIONS = True              # Enable Nifty 50 Options Trading (CE / PE)
