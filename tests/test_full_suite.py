@@ -55,8 +55,42 @@ def test_kotak_ltp_live():
     else:
         print(" [SKIP] Kotak credentials not active or sandboxed")
 
+def test_tight_sl_and_lots():
+    from strategies.nifty_options_strategy import NiftyOptionsStrategy
+    nos = NiftyOptionsStrategy()
+    
+    # Simulate Trade 47's scenario:
+    # Spot = 25850, Index SL = 25820 (30 pts index risk)
+    # With Delta 0.5, raw option risk = 15.0 pts
+    # But option_risk MUST be capped at max 3.0 pts!
+    dates = pd.date_range("2026-11-30 09:45", periods=50, freq="5min")
+    prices = [25800 + i * 2 for i in range(50)]
+    df = pd.DataFrame({
+        "Open": prices,
+        "High": [p + 4 for p in prices],
+        "Low": [p - 4 for p in prices],
+        "Close": prices,
+        "Volume": [10000] * 50
+    }, index=dates)
+    
+    # Check max allowed SL points
+    assert settings.OPTION_MAX_SL_POINTS <= 3.5, f"Expected <= 3.5, got {settings.OPTION_MAX_SL_POINTS}"
+    assert settings.MAX_OPTION_LOTS == 1, f"Expected 1 lot, got {settings.MAX_OPTION_LOTS}"
+    
+    # If entry is 112.2, option risk is 3.0 -> SL is 109.2
+    entry_price = 112.2
+    max_risk = settings.OPTION_MAX_SL_POINTS
+    sl = entry_price - max_risk
+    lot_size = settings.OPTION_LOT_SIZE
+    max_loss = max_risk * lot_size
+    print(f" [PASS] Tight SL test: Entry {entry_price} -> SL {sl:.1f} (Risk {max_risk} pts). Max loss on 1 lot: Rs. {max_loss:.2f}")
+    assert max_loss <= 90.0, f"Max loss too high: {max_loss}"
+
 if __name__ == "__main__":
     test_opening_filter()
     test_htf_trend_filter()
+    test_tight_sl_and_lots()
+    test_kotak_ltp_live()
+    print("\nALL VERIFICATION TESTS COMPLETED SUCCESSFULLY!")
     test_kotak_ltp_live()
     print("\nALL VERIFICATION TESTS COMPLETED SUCCESSFULLY!")

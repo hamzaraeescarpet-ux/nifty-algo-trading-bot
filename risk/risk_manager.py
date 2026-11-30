@@ -174,8 +174,8 @@ class RiskManager:
             elif gain >= max(5.0, 0.5 * initial_risk):
                 candidate = round(entry_price + max(1.5, 0.25 * initial_risk), 1)
                 new_sl = max(new_sl, candidate)
-            # Stage 1: Zero-Tolerance Breakeven Shield (Gain >= +2.5 pts or >= 0.15R) -> Move SL to Buy Price (Cost-to-Cost, 0 Risk!)
-            elif gain >= min(2.5, 0.15 * initial_risk):
+            # Stage 1: Zero-Tolerance Breakeven Shield (Gain >= +2.0 pts or >= 0.15R) -> Move SL to Buy Price (Cost-to-Cost, 0 Risk!)
+            elif gain >= min(2.0, 0.15 * initial_risk):
                 candidate = round(entry_price, 1)
                 new_sl = max(new_sl, candidate)
 
@@ -203,7 +203,7 @@ class RiskManager:
             elif gain >= max(5.0, 0.5 * initial_risk):
                 candidate = round(entry_price - max(1.5, 0.25 * initial_risk), 1)
                 new_sl = min(new_sl, candidate)
-            elif gain >= min(2.5, 0.15 * initial_risk):
+            elif gain >= min(2.0, 0.15 * initial_risk):
                 candidate = round(entry_price, 1)
                 new_sl = min(new_sl, candidate)
 
