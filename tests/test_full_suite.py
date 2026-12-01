@@ -110,12 +110,36 @@ def test_breakout_volume_and_cooldown():
     assert settings.VOLUME_SPIKE_MULTIPLIER >= 1.10
     print(" [PASS] ORB Breakout and Institutional Volume filters verified active!")
 
+def test_twap_fallback_and_trailing_sl():
+    from strategies.indicators import calculate_vwap
+    dates = pd.date_range("2026-12-01 09:15", periods=20, freq="5min")
+    prices = [26050 - i * 10 for i in range(20)]
+    df = pd.DataFrame({
+        "Open": prices,
+        "High": [p + 5 for p in prices],
+        "Low": [p - 5 for p in prices],
+        "Close": prices,
+        "Volume": [0] * 20
+    }, index=dates)
+    vwap = calculate_vwap(df)
+    # In a steadily falling zero-volume index, session TWAP must stay ABOVE latest falling close
+    assert float(vwap.iloc[-1]) > float(df["Close"].iloc[-1]), "TWAP fallback should track session mean, not single bar"
+    print(f" [PASS] Zero-volume Index VWAP/TWAP fallback verified (Close {df['Close'].iloc[-1]} < Session TWAP {vwap.iloc[-1]:.1f})")
+
+    # Verify RiskManager trailing stages on 5.0 pt initial risk
+    rm = RiskManager()
+    pos = {"signal": "BUY", "entry_price": 150.0, "stop_loss": 145.0, "initial_sl": 145.0, "highest_price": 150.0}
+    updated, sl_be = rm.check_trailing_stop(pos, 152.2)
+    assert updated and sl_be == 150.0, f"Expected breakeven 150.0, got {sl_be}"
+    updated, sl_15 = rm.check_trailing_stop(pos, 165.5)
+    assert updated and sl_15 == 160.5, f"Expected +10.5 lock (160.5) at +15.5 gain, got {sl_15}"
+    print(f" [PASS] Trailing SL profit locks verified: +2.2 pts -> SL {sl_be} | +15.5 pts -> SL {sl_15}")
+
 if __name__ == "__main__":
     test_opening_filter()
     test_htf_trend_filter()
     test_tight_sl_and_lots()
     test_breakout_volume_and_cooldown()
-    test_kotak_ltp_live()
-    print("\nALL VERIFICATION TESTS COMPLETED SUCCESSFULLY!")
+    test_twap_fallback_and_trailing_sl()
     test_kotak_ltp_live()
     print("\nALL VERIFICATION TESTS COMPLETED SUCCESSFULLY!")

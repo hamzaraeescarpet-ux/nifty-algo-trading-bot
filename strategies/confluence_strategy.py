@@ -167,53 +167,53 @@ class ConfluenceStrategy:
         use_orb = getattr(self.config, "USE_ORB_BREAKOUT", True)
         is_breakout_long = True
         is_breakout_short = True
+        fresh_orb_long = False
+        fresh_orb_short = False
 
-        if use_orb and len(df) >= 12:
-            if isinstance(df.index, pd.DatetimeIndex):
-                curr_date = df.index[-1].date()
-                session_candles = df[df.index.date == curr_date]
-                if len(session_candles) >= 3:
-                    past_session = session_candles.iloc[:-1]
-                    session_high = past_session['High'].max() if not past_session.empty else curr['High']
-                    session_low = past_session['Low'].min() if not past_session.empty else curr['Low']
-                    
-                    orb_candles = session_candles.between_time("09:15", "09:30")
-                    orb_high = orb_candles['High'].max() if not orb_candles.empty else session_high
-                    orb_low = orb_candles['Low'].min() if not orb_candles.empty else session_low
-                    
-                    # For CE: Close must break ORB High or be near/above Day High
-                    is_breakout_long = (close >= orb_high) or (close >= session_high * 0.9992)
-                    # For PE: Close must break ORB Low or be near/below Day Low
-                    is_breakout_short = (close <= orb_low) or (close <= session_low * 1.0008)
-            else:
-                lookback = df.iloc[-21:-1] if len(df) >= 21 else df.iloc[:-1]
-                rolling_high = lookback['High'].max()
-                rolling_low = lookback['Low'].min()
-                is_breakout_long = (close >= rolling_high * 0.9995)
-                is_breakout_short = (close <= rolling_low * 1.0005)
+        if len(df) >= 12 and isinstance(df.index, pd.DatetimeIndex):
+            curr_date = df.index[-1].date()
+            session_candles = df[df.index.date == curr_date]
+            if len(session_candles) >= 4:
+                past_session = session_candles.iloc[:-1]
+                prev_close = float(prev['Close'])
+                session_high = float(past_session['High'].max()) if not past_session.empty else float(curr['High'])
+                session_low = float(past_session['Low'].min()) if not past_session.empty else float(curr['Low'])
+
+                orb_candles = session_candles.between_time("09:15", "09:30")
+                orb_high = float(orb_candles['High'].max()) if not orb_candles.empty else session_high
+                orb_low = float(orb_candles['Low'].min()) if not orb_candles.empty else session_low
+
+                fresh_orb_long = (prev_close <= orb_high and close > orb_high) or (close > session_high)
+                fresh_orb_short = (prev_close >= orb_low and close < orb_low) or (close < session_low)
+
+                if use_orb:
+                    # Allow breakout beyond ORB High/Low OR strong continuation aligned with 15m HTF
+                    is_breakout_long = (close >= orb_high) or (close >= session_high * 0.999) or (htf_trend == "BULLISH")
+                    is_breakout_short = (close <= orb_low) or (close <= session_low * 1.001) or (htf_trend == "BEARISH")
 
         # --- BUY (LONG / CALL CE) CONDITIONS ---
         # 1. Supertrend is Green
-        # 2. Price > VWAP
-        # 3. EMA 20 > EMA 50 and Close > EMA 20
-        # 4. RSI is in healthy bullish momentum zone (50 - 70)
-        # 5. MACD Histogram is positive (Momentum expanding upwards)
+        # 2. Price > VWAP (or Session TWAP)
+        # 3. Price > EMA 20 AND (EMA 20 > EMA 50 OR EMA 20 sloping upward)
+        # 4. RSI is in healthy bullish momentum zone (48 - 74)
+        # 5. MACD Histogram is positive
         is_bullish_trend = (
             curr['Supertrend_Direction'] == 1 and
             close > curr['VWAP'] and
-            curr['EMA_FAST'] > curr['EMA_SLOW'] and
             close > curr['EMA_FAST'] and
+            (curr['EMA_FAST'] > curr['EMA_SLOW'] or curr['EMA_FAST'] > prev['EMA_FAST']) and
             curr['MACD_Hist'] > 0
         )
         is_bullish_momentum = (
             self.config.RSI_BUY_MIN <= curr['RSI'] <= self.config.RSI_BUY_MAX
         )
         
-        # High quality entry trigger: Fresh Supertrend flip OR MACD Histogram expanding OR Break above VWAP
+        # Entry trigger: Fresh Supertrend flip OR MACD expanding OR Break above VWAP OR Fresh ORB/Session High breakout
         bullish_trigger = (
             (prev['Supertrend_Direction'] != 1 and curr['Supertrend_Direction'] == 1) or
             (prev['MACD_Hist'] <= 0 and curr['MACD_Hist'] > 0) or
-            (prev['Close'] <= prev['VWAP'] and curr['Close'] > curr['VWAP'])
+            (prev['Close'] <= prev['VWAP'] and curr['Close'] > curr['VWAP']) or
+            fresh_orb_long
         )
 
         if is_bullish_trend and is_bullish_momentum and bullish_trigger:
@@ -225,7 +225,7 @@ class ConfluenceStrategy:
             if not has_healthy_volume:
                 return None
 
-            # Key Level / Breakout Confirmation: Reject chop trades inside the middle of day range
+            # Key Level / Breakout Confirmation
             if not is_breakout_long:
                 return None
 
@@ -244,31 +244,32 @@ class ConfluenceStrategy:
                 "supertrend": round(curr['Supertrend'], 2),
                 "vwap": round(curr['VWAP'], 2),
                 "htf_trend": htf_trend,
-                "reason": f"Bullish Breakout Confluence: ST Green + VWAP + EMA 20>50 + ADX {adx:.1f} + Vol Surge + HTF {htf_trend}"
+                "reason": f"Bullish Confluence: ST Green + VWAP + EMA20 + ADX {adx:.1f} + HTF {htf_trend}"
             }
 
         # --- SELL (SHORT / PUT PE) CONDITIONS ---
         # 1. Supertrend is Red
-        # 2. Price < VWAP
-        # 3. EMA 20 < EMA 50 and Close < EMA 20
-        # 4. RSI is in healthy bearish momentum zone (30 - 50)
-        # 5. MACD Histogram is negative (Momentum expanding downwards)
+        # 2. Price < VWAP (or Session TWAP)
+        # 3. Price < EMA 20 AND (EMA 20 < EMA 50 OR EMA 20 sloping downward)
+        # 4. RSI is in healthy bearish momentum zone (26 - 52)
+        # 5. MACD Histogram is negative
         is_bearish_trend = (
             curr['Supertrend_Direction'] == -1 and
             close < curr['VWAP'] and
-            curr['EMA_FAST'] < curr['EMA_SLOW'] and
             close < curr['EMA_FAST'] and
+            (curr['EMA_FAST'] < curr['EMA_SLOW'] or curr['EMA_FAST'] < prev['EMA_FAST']) and
             curr['MACD_Hist'] < 0
         )
         is_bearish_momentum = (
             self.config.RSI_SELL_MIN <= curr['RSI'] <= self.config.RSI_SELL_MAX
         )
         
-        # High quality entry trigger: Fresh Supertrend flip OR MACD Histogram drop OR Break below VWAP
+        # Entry trigger: Fresh Supertrend flip OR MACD drop OR Break below VWAP OR Fresh ORB/Session Low breakdown
         bearish_trigger = (
             (prev['Supertrend_Direction'] != -1 and curr['Supertrend_Direction'] == -1) or
             (prev['MACD_Hist'] >= 0 and curr['MACD_Hist'] < 0) or
-            (prev['Close'] >= prev['VWAP'] and curr['Close'] < curr['VWAP'])
+            (prev['Close'] >= prev['VWAP'] and curr['Close'] < curr['VWAP']) or
+            fresh_orb_short
         )
 
         if is_bearish_trend and is_bearish_momentum and bearish_trigger:
@@ -280,7 +281,7 @@ class ConfluenceStrategy:
             if not has_healthy_volume:
                 return None
 
-            # Key Level / Breakout Confirmation: Reject chop trades inside the middle of day range
+            # Key Level / Breakout Confirmation
             if not is_breakout_short:
                 return None
 
@@ -299,7 +300,7 @@ class ConfluenceStrategy:
                 "supertrend": round(curr['Supertrend'], 2),
                 "vwap": round(curr['VWAP'], 2),
                 "htf_trend": htf_trend,
-                "reason": f"Bearish Breakdown Confluence: ST Red + VWAP + EMA 20<50 + ADX {adx:.1f} + Vol Surge + HTF {htf_trend}"
+                "reason": f"Bearish Confluence: ST Red + VWAP + EMA20 + ADX {adx:.1f} + HTF {htf_trend}"
             }
 
         return None

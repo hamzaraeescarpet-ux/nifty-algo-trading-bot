@@ -102,22 +102,29 @@ def calculate_vwap(df: pd.DataFrame) -> pd.Series:
     """
     Calculates Volume Weighted Average Price (VWAP).
     Anchors to each intraday session if Datetime index is available.
+    If Volume is 0 (like Nifty 50 Spot ^NSEI on Yahoo Finance), automatically
+    computes Session-Anchored TWAP (Time-Weighted Average Price) so the benchmark
+    tracks the true intraday average price instead of flickering per candle.
     """
     typical_price = (df['High'] + df['Low'] + df['Close']) / 3
     volume = df['Volume']
     
     if isinstance(df.index, pd.DatetimeIndex):
-        # Anchor per date
         dates = df.index.date
         tp_v = typical_price * volume
         cum_tp_v = tp_v.groupby(dates).cumsum()
         cum_v = volume.groupby(dates).cumsum()
         vwap = cum_tp_v / cum_v.replace(0, np.nan)
-        return vwap.fillna(typical_price)
+        
+        # Session-anchored TWAP fallback when volume is zero (Spot Index)
+        twap = typical_price.groupby(dates).expanding().mean().reset_index(level=0, drop=True)
+        return vwap.fillna(twap)
     else:
         cum_tp_v = (typical_price * volume).cumsum()
         cum_v = volume.cumsum()
-        return cum_tp_v / cum_v.replace(0, np.nan)
+        vwap = cum_tp_v / cum_v.replace(0, np.nan)
+        twap = typical_price.expanding().mean()
+        return vwap.fillna(twap)
 
 def calculate_adx(df: pd.DataFrame, period: int = 14) -> pd.Series:
     """Calculates Average Directional Index (ADX) to filter out sideways choppy markets."""
