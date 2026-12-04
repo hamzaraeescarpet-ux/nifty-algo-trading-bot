@@ -1,6 +1,6 @@
 {
     "version": "1.0",
-    "last_updated": "02-Dec-2026 15:10:09 IST",
+    "last_updated": "04-Dec-2026 15:11:02 IST",
     "market_regime": "CHOPPY_SIDEWAYS",
     "parameters": {
         "supertrend_period": 10,
@@ -19,15 +19,15 @@
         "cooldown_minutes": 7
     },
     "latest_trade_analysis": {
-        "total_trades": 50,
-        "wins": 15,
-        "losses": 35,
-        "breakeven_saves": 17,
-        "win_rate": 30.0,
-        "false_breakouts": 6,
-        "false_breakout_rate": 17.14,
+        "total_trades": 56,
+        "wins": 18,
+        "losses": 38,
+        "breakeven_saves": 18,
+        "win_rate": 32.14,
+        "false_breakouts": 8,
+        "false_breakout_rate": 21.05,
         "premature_reversals": 2,
-        "premature_reversal_rate": 5.71
+        "premature_reversal_rate": 5.26
     },
     "learning_logs": [
         {
@@ -504,6 +504,31 @@
             "win_rate": 30.0,
             "pattern_identified": "Zero-Noise Filter: Market me koi confirmed confluence signal nahi bana (CHOPPY_SIDEWAYS). Bot ne chop me trade lene se parhez kiya.",
             "action_taken": "Capital preservation active: Whipsaws aur low-momentum market traps se 100% capital safe rakha. | Target 1:1.6 kiya quick exit ke liye | ADX 19+ balanced filter lagaya",
+            "parameters": {
+                "supertrend_period": 10,
+                "supertrend_multiplier": 3.0,
+                "ema_fast": 20,
+                "ema_slow": 50,
+                "rsi_buy_min": 48.0,
+                "rsi_buy_max": 75.0,
+                "rsi_sell_min": 25.0,
+                "rsi_sell_max": 52.0,
+                "adx_min_threshold": 19.0,
+                "breakeven_r_ratio": 0.6,
+                "risk_reward_ratio": 1.6,
+                "atr_sl_multiplier": 1.4,
+                "max_daily_trades": 3,
+                "cooldown_minutes": 7
+            }
+        },
+        {
+            "date": "04-Dec-2026",
+            "time": "15:11:02",
+            "regime": "CHOPPY_SIDEWAYS",
+            "total_trades": 56,
+            "win_rate": 32.14,
+            "pattern_identified": "",
+            "action_taken": "Target 1:1.6 kiya quick exit ke liye | ADX 19+ balanced filter lagaya",
             "parameters": {
                 "supertrend_period": 10,
                 "supertrend_multiplier": 3.0,
