@@ -85,7 +85,9 @@ class NiftyOptionsStrategy:
         option_risk = max(3.0, option_risk)
 
         option_sl = round(max(5.0, option_entry_price - option_risk), 1)
-        option_target = round(option_entry_price + (option_risk * self.config.RISK_REWARD_RATIO), 1)
+        # Ensure target is at least +15.0 pts (1:3 R:R on 5-pt SL) so winning runners aren't clipped early
+        min_target_pts = getattr(self.config, "OPTION_MIN_TARGET_POINTS", 15.0)
+        option_target = round(option_entry_price + max(min_target_pts, option_risk * self.config.RISK_REWARD_RATIO), 1)
 
         return {
             "signal": "BUY",

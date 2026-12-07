@@ -269,17 +269,19 @@ class SelfLearningEngine:
                 patterns.append("False Breakout Trap: Price ne entry ke baad momentum lose kiya aur stop loss hit hua.")
                 actions.append("Trend confirmation filter (ADX threshold) aur SuperTrend confluence ko aur strict kiya gaya.")
 
-        # 2. Market Regime Tuning (Balanced so bot doesn't get paralyzed by ultra-high ADX)
+        # 2. Market Regime Tuning (Agile Momentum Calibration - never suffocate with ADX >= 19+)
         if regime == "CHOPPY_SIDEWAYS":
-            current_params["adx_min_threshold"] = 19.0
-            current_params["risk_reward_ratio"] = 1.6
-            current_params["max_daily_trades"] = 3
-            actions.append("Target 1:1.6 kiya quick exit ke liye | ADX 19+ balanced filter lagaya")
+            current_params["adx_min_threshold"] = 17.0
+            current_params["risk_reward_ratio"] = 3.0
+            current_params["max_daily_trades"] = 4
+            current_params["cooldown_minutes"] = 7
+            actions.append("Target 1:3.0 (+15 pts) aur Agile ADX 17+ filter active (Swing + Trend capture)")
         else:
-            current_params["adx_min_threshold"] = 18.0
-            current_params["risk_reward_ratio"] = 2.0
-            current_params["max_daily_trades"] = 3
-            actions.append("Target 1:2.0 Risk-Reward rakha trend expansion ke liye")
+            current_params["adx_min_threshold"] = 17.0
+            current_params["risk_reward_ratio"] = 3.0
+            current_params["max_daily_trades"] = 4
+            current_params["cooldown_minutes"] = 7
+            actions.append("Target 1:3.0 (+15 pts) Risk-Reward rakha full rally capture ke liye")
 
         pattern_summary = " | ".join(patterns)
         action_summary = " | ".join(actions)

@@ -143,8 +143,16 @@ class ConfluenceStrategy:
         if pd.isna(atr) or atr <= 0:
             return None
 
-        # Filter out sideways / dead market: Only trade when ADX confirms trend strength
-        has_trend_strength = (adx >= self.config.ADX_MIN_THRESHOLD)
+        # Micro 3-bar swing high/low & MACD expansion check (Agile Momentum Bypass for swing markets)
+        h3 = float(df['High'].iloc[-4:-1].max()) if len(df) >= 4 else float(prev['High'])
+        l3 = float(df['Low'].iloc[-4:-1].min()) if len(df) >= 4 else float(prev['Low'])
+        curr_macd = float(curr['MACD_Hist'])
+        prev_macd = float(prev['MACD_Hist'])
+        is_micro_breakout = (close > h3) or (close < l3)
+        is_macd_accelerating = abs(curr_macd) > abs(prev_macd)
+
+        # Agile Strength Filter: Allow when ADX confirms trend OR MACD acceleration breaks 3-bar micro-range
+        has_trend_strength = (adx >= self.config.ADX_MIN_THRESHOLD) or (is_macd_accelerating and is_micro_breakout)
         if not has_trend_strength:
             return None
 
@@ -208,12 +216,13 @@ class ConfluenceStrategy:
             self.config.RSI_BUY_MIN <= curr['RSI'] <= self.config.RSI_BUY_MAX
         )
         
-        # Entry trigger: Fresh Supertrend flip OR MACD expanding OR Break above VWAP OR Fresh ORB/Session High breakout
+        # Entry trigger: Fresh Supertrend flip OR MACD expanding OR Break above VWAP OR Fresh ORB/3-bar breakout
         bullish_trigger = (
             (prev['Supertrend_Direction'] != 1 and curr['Supertrend_Direction'] == 1) or
             (prev['MACD_Hist'] <= 0 and curr['MACD_Hist'] > 0) or
             (prev['Close'] <= prev['VWAP'] and curr['Close'] > curr['VWAP']) or
-            fresh_orb_long
+            fresh_orb_long or
+            (close > h3 and curr_macd > prev_macd)
         )
 
         if is_bullish_trend and is_bullish_momentum and bullish_trigger:
@@ -264,12 +273,13 @@ class ConfluenceStrategy:
             self.config.RSI_SELL_MIN <= curr['RSI'] <= self.config.RSI_SELL_MAX
         )
         
-        # Entry trigger: Fresh Supertrend flip OR MACD drop OR Break below VWAP OR Fresh ORB/Session Low breakdown
+        # Entry trigger: Fresh Supertrend flip OR MACD drop OR Break below VWAP OR Fresh ORB/3-bar breakdown
         bearish_trigger = (
             (prev['Supertrend_Direction'] != -1 and curr['Supertrend_Direction'] == -1) or
             (prev['MACD_Hist'] >= 0 and curr['MACD_Hist'] < 0) or
             (prev['Close'] >= prev['VWAP'] and curr['Close'] < curr['VWAP']) or
-            fresh_orb_short
+            fresh_orb_short or
+            (close < l3 and curr_macd < prev_macd)
         )
 
         if is_bearish_trend and is_bearish_momentum and bearish_trigger:

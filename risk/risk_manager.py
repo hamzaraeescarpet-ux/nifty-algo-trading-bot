@@ -86,16 +86,17 @@ class RiskManager:
         if self.daily_consecutive_losses >= 2:
             return False, "Consecutive Loss Shield Active: 2 trades in a row hit loss. Market is choppy/unfavorable. Session paused to preserve capital."
 
-        # 2. Dynamic Trade Cap (Trending vs Choppy + Profit Rider)
-        is_trending = ("TRENDING" in self.market_regime.upper()) or (self.current_adx >= 25.0)
-        is_profitable_day = (self.daily_pnl >= 0.0 and self.daily_trades_count > 0)
+        # 2. Dynamic Trade Cap (Aligned with Agile Momentum & Consecutive Loss Shield)
+        max_cfg_trades = int(getattr(self.config, "MAX_DAILY_TRADES", 4))
+        is_trending = ("TRENDING" in self.market_regime.upper()) or (self.current_adx >= 22.0)
+        is_profitable_day = (self.daily_pnl >= 0.0)
 
         if is_trending or is_profitable_day:
-            dynamic_trade_limit = 4  # Trend Rider Mode
-            mode_desc = "Trending / Profit Rider Expansion (Up to 4 trades allowed)"
+            dynamic_trade_limit = max_cfg_trades
+            mode_desc = f"Agile Momentum / Profit Rider (Up to {dynamic_trade_limit} trades allowed)"
         else:
-            dynamic_trade_limit = 2  # Chop Protection Mode
-            mode_desc = "Chop Shield Active (Strict 2 trades cap)"
+            dynamic_trade_limit = min(3, max_cfg_trades)
+            mode_desc = f"Balanced Shield (Up to {dynamic_trade_limit} trades allowed)"
 
         if self.daily_trades_count >= dynamic_trade_limit:
             return False, f"Maximum daily trade limit ({dynamic_trade_limit}) reached for current market condition ({mode_desc}). Capital protected."

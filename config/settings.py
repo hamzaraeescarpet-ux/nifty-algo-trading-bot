@@ -32,8 +32,8 @@ RISK_PER_TRADE_PERCENT = float(os.getenv("RISK_PER_TRADE_PERCENT", 1.0))  # 1% r
 MAX_DAILY_LOSS_PERCENT = float(os.getenv("MAX_DAILY_LOSS_PERCENT", 2.0))  # 2% Circuit Breaker (stops trading if hit)
 MAX_OPEN_POSITIONS = int(os.getenv("MAX_OPEN_POSITIONS", 1))  # Strict 1 active trade at a time
 COOLDOWN_MINUTES = int(os.getenv("COOLDOWN_MINUTES", 7))  # 7-minute cooldown prevents rapid-fire re-entries in same zone
-MAX_DAILY_TRADES = int(_adaptive.get("max_daily_trades", 3))  # Self-learned daily trade limit (prevents overtrading)
-RISK_REWARD_RATIO = float(_adaptive.get("risk_reward_ratio", os.getenv("RISK_REWARD_RATIO", 1.8)))  # Adaptive Target
+MAX_DAILY_TRADES = max(4, int(_adaptive.get("max_daily_trades", 4)))  # Up to 4 high-quality swing/breakout trades daily
+RISK_REWARD_RATIO = max(3.0, float(_adaptive.get("risk_reward_ratio", os.getenv("RISK_REWARD_RATIO", 3.0))))  # 1:3 R:R (+15 pts target on 5 pt SL)
 BREAKEVEN_R_RATIO = float(_adaptive.get("breakeven_r_ratio", 0.6))  # Adaptive Breakeven Trigger
 
 # --- STRATEGY PARAMETERS (Advanced Confluence with Trend Strength & Momentum) ---
@@ -48,7 +48,7 @@ RSI_BUY_MAX = max(75.0, float(_adaptive.get("rsi_buy_max", 75.0)))
 RSI_SELL_MIN = min(25.0, float(_adaptive.get("rsi_sell_min", 25.0)))
 RSI_SELL_MAX = max(52.0, float(_adaptive.get("rsi_sell_max", 52.0)))
 ADX_PERIOD = 14
-ADX_MIN_THRESHOLD = min(19.0, float(_adaptive.get("adx_min_threshold", 18.0)))  # Balanced trend strength filter (avoids paralysis at 23+)
+ADX_MIN_THRESHOLD = min(17.0, float(_adaptive.get("adx_min_threshold", 17.0)))  # Agile threshold (paired with MACD+3-bar micro-breakout bypass)
 MACD_FAST = 12
 MACD_SLOW = 26
 MACD_SIGNAL = 9
@@ -84,6 +84,7 @@ OPTION_LOT_SIZE = 25              # Standard Nifty 50 Lot Size
 ATM_STRIKE_STEP = 50              # Nifty strikes are every 50 points (e.g. 25000, 25050)
 OPTION_DELTA = 0.5                # Delta for ATM options
 OPTION_MAX_SL_POINTS = float(os.getenv("OPTION_MAX_SL_POINTS", 5.0))  # Optimal 5.0 points initial SL (gives breathing room, max Rs. 125 risk on 1 lot)
+OPTION_MIN_TARGET_POINTS = float(os.getenv("OPTION_MIN_TARGET_POINTS", 15.0))  # Min +15.0 pts target (+Rs. 375/lot) so runners aren't clipped at +8 pts
 MAX_OPTION_LOTS = int(os.getenv("MAX_OPTION_LOTS", 1))                # Strict 1 lot (25 qty) cap to prevent oversized losses
 
 # Watchlist for Equity or Index

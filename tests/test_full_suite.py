@@ -135,11 +135,35 @@ def test_twap_fallback_and_trailing_sl():
     assert updated and sl_15 == 160.5, f"Expected +10.5 lock (160.5) at +15.5 gain, got {sl_15}"
     print(f" [PASS] Trailing SL profit locks verified: +2.2 pts -> SL {sl_be} | +15.5 pts -> SL {sl_15}")
 
+def test_agile_momentum_and_target():
+    from strategies.nifty_options_strategy import NiftyOptionsStrategy
+    cs = ConfluenceStrategy()
+    # Realistic 65-bar intraday swing series (>= min_bars=55) where RSI stays 55-70 on breakout
+    dates = pd.date_range("2026-12-07 09:15", periods=65, freq="5min")
+    closes = [25740.0 + ((i % 4) - 1.5) * 4 for i in range(55)] + [
+        25738.0, 25736.0, 25740.0, 25742.0, 25745.0, 25743.0, 25747.0, 25750.0, 25753.0, 25758.0
+    ]
+    df = pd.DataFrame({
+        "Open": [c - 2 for c in closes],
+        "High": [c + 3 for c in closes],
+        "Low": [c - 3 for c in closes],
+        "Close": closes,
+        "Volume": [0]*65
+    }, index=dates)
+    sig = cs.analyze_signal(df)
+    assert sig is not None and sig["signal"] == "BUY", f"Expected BUY signal on Agile Momentum breakout, got {sig}"
+    nos = NiftyOptionsStrategy()
+    opt_sig = nos.generate_option_signal(df)
+    assert opt_sig is not None and (opt_sig["target"] - opt_sig["price"]) >= 15.0, f"Expected >= 15 pt target, got {opt_sig}"
+    assert settings.MAX_DAILY_TRADES >= 4, "Max daily trades should allow 4 trades"
+    print(f" [PASS] Agile Momentum breakout & +15.0 pt Target verified (Signal: {sig['signal']} @ {sig['price']}, Target gap={opt_sig['target']-opt_sig['price']:.1f} pts)")
+
 if __name__ == "__main__":
     test_opening_filter()
     test_htf_trend_filter()
     test_tight_sl_and_lots()
     test_breakout_volume_and_cooldown()
     test_twap_fallback_and_trailing_sl()
+    test_agile_momentum_and_target()
     test_kotak_ltp_live()
     print("\nALL VERIFICATION TESTS COMPLETED SUCCESSFULLY!")
