@@ -86,20 +86,21 @@ class RiskManager:
         if self.daily_consecutive_losses >= 2:
             return False, "Consecutive Loss Shield Active: 2 trades in a row hit loss. Market is choppy/unfavorable. Session paused to preserve capital."
 
-        # 2. Dynamic Trade Cap (Aligned with Agile Momentum & Consecutive Loss Shield)
-        max_cfg_trades = int(getattr(self.config, "MAX_DAILY_TRADES", 4))
-        is_trending = ("TRENDING" in self.market_regime.upper()) or (self.current_adx >= 22.0)
-        is_profitable_day = (self.daily_pnl >= 0.0)
+        # 2. Situation-Driven Trade Governance (No rigid 4-trade limit!)
+        #    - If user explicitly sets MAX_DAILY_TRADES > 0, respect it.
+        #    - If MAX_DAILY_TRADES == 0 (Dynamic Mode):
+        #        * Profitable or Trending day -> Unlimited valid signals (can take 5, 6, 7+ trades as market dictates)
+        #        * Negative PnL in non-trending market -> Soft 3-trade defensive cap (plus 2-loss shield stops bad days at 2)
+        max_cfg_trades = int(getattr(self.config, "MAX_DAILY_TRADES", 0))
+        is_trending = ("TRENDING" in self.market_regime.upper()) or (self.current_adx >= 20.0)
+        is_profitable_or_even = (self.daily_pnl >= 0.0)
 
-        if is_trending or is_profitable_day:
-            dynamic_trade_limit = max_cfg_trades
-            mode_desc = f"Agile Momentum / Profit Rider (Up to {dynamic_trade_limit} trades allowed)"
+        if max_cfg_trades > 0:
+            if self.daily_trades_count >= max_cfg_trades:
+                return False, f"Manual daily trade limit ({max_cfg_trades}) reached. Capital protected."
         else:
-            dynamic_trade_limit = min(3, max_cfg_trades)
-            mode_desc = f"Balanced Shield (Up to {dynamic_trade_limit} trades allowed)"
-
-        if self.daily_trades_count >= dynamic_trade_limit:
-            return False, f"Maximum daily trade limit ({dynamic_trade_limit}) reached for current market condition ({mode_desc}). Capital protected."
+            if not is_trending and not is_profitable_or_even and self.daily_trades_count >= 3:
+                return False, "Defensive Situation Shield: Net PnL negative in non-trending market after 3 trades. Pausing to protect capital."
 
         if open_positions_count >= self.config.MAX_OPEN_POSITIONS:
             return False, f"Maximum allowed open positions ({self.config.MAX_OPEN_POSITIONS}) already reached."

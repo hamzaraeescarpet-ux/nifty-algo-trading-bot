@@ -15,7 +15,7 @@
         "breakeven_r_ratio": 0.6,
         "risk_reward_ratio": 3.0,
         "atr_sl_multiplier": 1.4,
-        "max_daily_trades": 4,
+        "max_daily_trades": 0,
         "cooldown_minutes": 7
     },
     "latest_trade_analysis": {

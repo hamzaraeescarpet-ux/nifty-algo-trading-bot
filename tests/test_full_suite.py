@@ -155,8 +155,23 @@ def test_agile_momentum_and_target():
     nos = NiftyOptionsStrategy()
     opt_sig = nos.generate_option_signal(df)
     assert opt_sig is not None and (opt_sig["target"] - opt_sig["price"]) >= 15.0, f"Expected >= 15 pt target, got {opt_sig}"
-    assert settings.MAX_DAILY_TRADES >= 4, "Max daily trades should allow 4 trades"
-    print(f" [PASS] Agile Momentum breakout & +15.0 pt Target verified (Signal: {sig['signal']} @ {sig['price']}, Target gap={opt_sig['target']-opt_sig['price']:.1f} pts)")
+    assert settings.MAX_DAILY_TRADES == 0, "MAX_DAILY_TRADES should be 0 (Dynamic Situation-Driven mode)"
+
+    # Verify Situation-Driven RiskManager allows >4 trades on profitable/trending days, stops at 2 losses
+    rm = RiskManager()
+    dt_noon = datetime(2026, 12, 7, 12, 0, 0)
+    for _ in range(5):
+        rm.increment_trade_count()
+        rm.update_daily_pnl(150.0)
+    can_6th, msg_6th = rm.can_open_trade(0, current_time=dt_noon)
+    assert can_6th, f"Expected 6th trade allowed in profitable market, got blocked: {msg_6th}"
+
+    rm_loss = RiskManager()
+    rm_loss.update_daily_pnl(-125.0)
+    rm_loss.update_daily_pnl(-125.0)
+    can_after_2_loss, _ = rm_loss.can_open_trade(0, current_time=dt_noon)
+    assert not can_after_2_loss, "2 consecutive losses must still pause the session"
+    print(f" [PASS] Situation-driven trade governance & +15.0 pt Target verified (6th trade allowed when profitable, paused on 2 losses)")
 
 if __name__ == "__main__":
     test_opening_filter()
