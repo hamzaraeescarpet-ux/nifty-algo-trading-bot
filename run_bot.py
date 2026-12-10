@@ -47,6 +47,7 @@ from risk.risk_manager import RiskManager
 from execution.paper_engine import PaperExecutionEngine
 from execution.kotak_broker import KotakNeoBroker
 from learning.self_learning_engine import SelfLearningEngine
+from notifications.telegram_notifier import TelegramNotifier
 from dashboard.app import app
 from config import settings
 
@@ -329,6 +330,7 @@ def main():
         sheets_sync=sheets_sync
     )
     self_learning_engine = SelfLearningEngine()
+    notifier = TelegramNotifier()
 
     # If simulation requested, run it right away
     if args.simulate:
@@ -392,6 +394,8 @@ def main():
     stale_holiday_scans = 0
     current_day = settings.get_now_ist().date()
     risk_manager.restore_daily_state(paper_broker.trade_history, current_day, paper_broker.open_positions)
+    if handoff_count == 0:
+        notifier.send_session_start(settings.TRADING_MODE, paper_broker.balance)
     if risk_manager.daily_trades_count > 0 or paper_broker.open_positions:
         print(
             f"[Bot Engine] Restored intraday state: {risk_manager.daily_trades_count} trade(s), "
@@ -450,6 +454,7 @@ def main():
                         pnl_str = f"Rs. {closed['pnl']:+,.2f} ({closed['pnl_percent']:+,.2f}%)"
                         print(f"  [SQUARE-OFF] {symbol} Closed! Exit: Rs. {closed['exit_price']} | PnL: {pnl_str} | Reason: {closed['exit_reason']}")
                         risk_manager.update_daily_pnl(closed['pnl'])
+                        notifier.send_trade_exit(closed, risk_manager.daily_pnl, paper_broker.balance)
 
                 print(f"[{now_str} IST] Finalizing EOD summaries on Google Sheets...")
                 if paper_broker.sheets_sync:
@@ -463,14 +468,30 @@ def main():
                         print(f"[{now_str} IST] Google Sheets EOD sync warning: {e}")
 
                 # AI Self-Learning & Auto-Optimization Cycle
+                eod_regime = risk_manager.market_regime
+                eod_ai_note = ""
                 try:
-                    self_learning_engine.run_eod_cycle(
+                    eod_weights = self_learning_engine.run_eod_cycle(
                         paper_broker.trade_history,
                         data_fetcher=fetcher,
                         sheets_sync=paper_broker.sheets_sync
                     )
+                    if isinstance(eod_weights, dict):
+                        eod_regime = eod_weights.get("market_regime", eod_regime)
+                        logs = eod_weights.get("learning_logs", [])
+                        if logs:
+                            eod_ai_note = logs[-1].get("pattern_identified") or logs[-1].get("action_taken") or ""
                 except Exception as e:
                     print(f"[{now_str} IST] Self-Learning EOD warning: {e}")
+
+                notifier.send_eod_summary(
+                    trade_history=paper_broker.trade_history,
+                    current_date=current_day,
+                    balance=paper_broker.balance,
+                    initial_capital=paper_broker.initial_capital,
+                    market_regime=eod_regime,
+                    ai_note=eod_ai_note,
+                )
 
                 paper_broker.print_performance_table()
                 print(f"[{now_str} IST] All trades recorded. Google Sheets synced. Trading day finished successfully!")
@@ -520,12 +541,20 @@ def main():
                             print(f"[{tag}] {symbol} Closed! Exit: Rs. {closed['exit_price']} | PnL: {pnl_str} | Reason: {closed['exit_reason']}")
                             risk_manager.update_daily_pnl(closed['pnl'])
                             risk_manager.register_trade_exit(settings.get_now_ist())
+                            notifier.send_trade_exit(closed, risk_manager.daily_pnl, paper_broker.balance)
 
                     if not has_today_candle:
                         if time_hm >= "09:45" and not paper_broker.open_positions:
                             stale_holiday_scans += 1
                             if stale_holiday_scans >= 5:
                                 print(f"\n[{now_str} IST] [Market Holiday] No intraday candles for {current_day} after 09:45 IST (NSE Holiday). Exiting cleanly.")
+                                notifier.send_eod_summary(
+                                    trade_history=paper_broker.trade_history,
+                                    current_date=current_day,
+                                    balance=paper_broker.balance,
+                                    initial_capital=paper_broker.initial_capital,
+                                    is_holiday=True,
+                                )
                                 break
                         elif iteration % 10 == 1:
                             print(f"[{now_str} IST] Waiting for today's first live NSE candle...")
@@ -573,6 +602,7 @@ def main():
                                     pos["option_type"] = signal_data["option_type"]
                                     pos["entry_spot"] = signal_data["underlying_price"]
                                     paper_broker.save_state()
+                                    notifier.send_trade_entry(pos)
                                     print(f"\n[{now_str} IST] [SIGNAL] BUY {total_shares}x {contract} @ Rs. {opt_entry}")
                                     print(f"   SL: Rs. {opt_sl} | Target: Rs. {opt_tgt} | Underlying Spot: {pos['entry_spot']}")
                 else:

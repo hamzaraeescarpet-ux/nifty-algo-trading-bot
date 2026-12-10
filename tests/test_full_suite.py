@@ -247,6 +247,48 @@ def test_bulletproof_live_ltp_and_holiday_guard():
     assert is_todays_market_candle_present(fresh_df, today_ist) is True
     print(" [PASS] Live Kotak LTP exit pricing, fallback delta mark, and NSE holiday guard verified!")
 
+def test_telegram_notifier_formatting():
+    from notifications.telegram_notifier import TelegramNotifier
+
+    # Disabled when credentials missing (must safely no-op without raising)
+    tn_off = TelegramNotifier(bot_token="", chat_id="")
+    assert tn_off.enabled is False
+    assert tn_off.send_message("should skip") is False
+
+    # Formatting verification with trades & HTML special characters
+    tn = TelegramNotifier(bot_token="dummy", chat_id="12345")
+    today_dt = settings.get_now_ist().date()
+    today_str = today_dt.strftime("%d-%b-%Y")
+    sample_hist = [
+        {
+            "symbol": "NIFTY 25900 CE",
+            "entry_time": f"{today_str} 09:40:00",
+            "exit_time": f"{today_str} 09:58:00",
+            "entry_price": 120.0,
+            "exit_price": 135.0,
+            "pnl": 375.0,
+        }
+    ]
+    report = tn.format_eod_summary(
+        trade_history=sample_hist,
+        current_date=today_dt,
+        balance=102207.5,
+        initial_capital=100000.0,
+        market_regime="TRENDING_BULLISH",
+        ai_note="EMA 20>50 & ADX > 20 confirmed",
+    )
+    assert "TRENDING BULLISH" in report
+    assert "Rs. +375.00" in report
+    assert "102,207.50" in report
+    assert "EMA 20&gt;50 &amp; ADX &gt; 20" in report
+
+    # Zero-trade & holiday formatting
+    zero_report = tn.format_eod_summary([], today_dt, 100000.0, 100000.0, "CHOPPY_SIDEWAYS")
+    assert "No valid high-confluence setup today" in zero_report
+    holiday_report = tn.format_eod_summary([], today_dt, 100000.0, 100000.0, is_holiday=True)
+    assert "NSE Market Holiday" in holiday_report
+    print(" [PASS] Telegram Notifier formatting, HTML escaping, zero-trade & holiday summaries verified!")
+
 if __name__ == "__main__":
     test_opening_filter()
     test_htf_trend_filter()
@@ -256,5 +298,6 @@ if __name__ == "__main__":
     test_agile_momentum_and_target()
     test_ci_handoff_and_state_recovery()
     test_bulletproof_live_ltp_and_holiday_guard()
+    test_telegram_notifier_formatting()
     test_kotak_ltp_live()
     print("\nALL VERIFICATION TESTS COMPLETED SUCCESSFULLY!")
