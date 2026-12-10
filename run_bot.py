@@ -58,6 +58,33 @@ def start_dashboard_thread():
     t.start()
     print(f"[Dashboard] Running on http://{settings.DASHBOARD_HOST}:{settings.DASHBOARD_PORT}")
 
+CI_EARLY_WAIT_START = "07:45"
+CI_MAX_RUNTIME_MINUTES = 330
+CI_MAX_HANDOFFS = 2
+
+def should_exit_early_for_ci_standby(time_hm: str, ci_mode: bool) -> bool:
+    """Prevents overnight/early CI crons from holding a runner for hours before morning window."""
+    return bool(ci_mode and time_hm < CI_EARLY_WAIT_START)
+
+def is_ci_handoff_due(elapsed_minutes: float, time_hm: str, ci_mode: bool, handoff_count: int = 0) -> bool:
+    """Checks if a CI job is nearing GitHub's 6h limit while intraday session is still active."""
+    return bool(
+        ci_mode
+        and handoff_count < CI_MAX_HANDOFFS
+        and elapsed_minutes >= CI_MAX_RUNTIME_MINUTES
+        and time_hm < settings.SQUARE_OFF_TIME
+    )
+
+def write_github_output(key: str, value: str):
+    """Writes a key=value output variable for GitHub Actions steps."""
+    output_path = os.getenv("GITHUB_OUTPUT")
+    if output_path:
+        try:
+            with open(output_path, "a", encoding="utf-8") as f:
+                f.write(f"{key}={value}\n")
+        except Exception as e:
+            print(f"[CI] Warning: unable to write GITHUB_OUTPUT: {e}")
+
 def is_market_open(now_ist: datetime = None) -> bool:
     """Checks if today is a weekday and current time is within Indian market hours (09:15 to 15:10 IST)."""
     if now_ist is None:
@@ -185,6 +212,7 @@ def run_simulation(fetcher, opt_strategy, risk_manager, paper_broker, self_learn
                     risk_manager.increment_trade_count()
                     pos["option_type"] = signal_data["option_type"]
                     pos["entry_spot"] = spot_price = signal_data["underlying_price"]
+                    paper_broker.save_state()
                     print(f"\n[{ts_str}] [SIGNAL] BUY {total_shares}x {contract} @ Rs. {opt_entry}")
                     print(f"   SL: Rs. {opt_sl} | Target: Rs. {opt_tgt} | Spot: {spot_price}")
 
@@ -264,6 +292,13 @@ def main():
             return
 
     # Pre-checks for Live Trading
+    ci_mode = bool(os.getenv("GITHUB_ACTIONS") or os.getenv("CI"))
+    session_start_mono = time.monotonic()
+    try:
+        handoff_count = int(os.getenv("HANDOFF_COUNT", "0") or 0)
+    except ValueError:
+        handoff_count = 0
+
     now_ist = settings.get_now_ist()
     time_hm = now_ist.strftime("%H:%M")
 
@@ -281,7 +316,13 @@ def main():
         print("[Market Closed] For off-market replay simulation, run with '--simulate'. Exiting cleanly.")
         return
 
-    # Pre-market wait (e.g. 09:10 to 09:15 IST)
+    # Early-morning CI standby guard (exit fast if triggered overnight before 07:45 IST)
+    if should_exit_early_for_ci_standby(time_hm, ci_mode):
+        print(f"\n[CI Standby Guard] Current time is {time_hm} IST (before {CI_EARLY_WAIT_START} IST morning window).")
+        print("[CI Standby Guard] Exiting cleanly in seconds so runner stays free for morning session.")
+        return
+
+    # Pre-market wait (e.g. 07:45 to 09:15 IST)
     if time_hm < settings.MARKET_OPEN_TIME:
         print(f"\n[Bot Engine] Standing by. Market opens at {settings.MARKET_OPEN_TIME} IST (Current: {time_hm} IST).")
         while True:
@@ -295,6 +336,12 @@ def main():
     print(f"\n[Bot Engine] Active trading loop started at {settings.get_now_ist().strftime('%H:%M:%S')} IST...")
     iteration = 1
     current_day = settings.get_now_ist().date()
+    risk_manager.restore_daily_state(paper_broker.trade_history, current_day, paper_broker.open_positions)
+    if risk_manager.daily_trades_count > 0 or paper_broker.open_positions:
+        print(
+            f"[Bot Engine] Restored intraday state: {risk_manager.daily_trades_count} trade(s), "
+            f"Daily PnL Rs. {risk_manager.daily_pnl:+,.2f}, Open Positions: {len(paper_broker.open_positions)}"
+        )
 
     try:
         while True:
@@ -307,6 +354,17 @@ def main():
                 current_day = now_ist.date()
                 risk_manager.reset_daily_metrics()
                 print(f"\n[{now_str} IST] New trading day started. Resetting daily metrics.")
+
+            # Graceful CI Handoff before GitHub Actions 6-hour hard timeout
+            elapsed_minutes = (time.monotonic() - session_start_mono) / 60.0
+            if is_ci_handoff_due(elapsed_minutes, time_hm, ci_mode, handoff_count):
+                paper_broker.save_state()
+                write_github_output("needs_handoff", "true")
+                print(
+                    f"\n[{now_str} IST] [CI Handoff] Session reached {elapsed_minutes:.1f} mins "
+                    f"(before {settings.SQUARE_OFF_TIME} IST). Saved state & requesting seamless continuation run."
+                )
+                break
 
             # 15:10 IST EOD Square-off check
             if time_hm >= settings.SQUARE_OFF_TIME:
@@ -442,6 +500,7 @@ def main():
                                 risk_manager.increment_trade_count()
                                 pos["option_type"] = signal_data["option_type"]
                                 pos["entry_spot"] = signal_data["underlying_price"]
+                                paper_broker.save_state()
                                 print(f"\n[{now_str} IST] [SIGNAL] BUY {total_shares}x {contract} @ Rs. {opt_entry}")
                                 print(f"   SL: Rs. {opt_sl} | Target: Rs. {opt_tgt} | Underlying Spot: {pos['entry_spot']}")
                 else:

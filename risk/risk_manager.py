@@ -34,6 +34,52 @@ class RiskManager:
         self.is_circuit_breaker_tripped = False
         self.last_exit_time = None
 
+    def restore_daily_state(self, trade_history: list, current_date=None, open_positions: dict = None):
+        """Restores today's PnL, trade count, streak, and cooldown across mid-day restarts or CI handoffs."""
+        self.reset_daily_metrics()
+        if current_date is None:
+            current_date = self.config.get_now_ist().date()
+        today_prefix = current_date.strftime("%d-%b-%Y")
+
+        today_closed = []
+        for t in (trade_history or []):
+            exit_t = str(t.get("exit_time", ""))
+            entry_t = str(t.get("entry_time", ""))
+            if exit_t.startswith(today_prefix) or (not exit_t and entry_t.startswith(today_prefix)):
+                today_closed.append(t)
+
+        for t in today_closed:
+            pnl = float(t.get("pnl", 0.0))
+            self.daily_pnl += pnl
+            self.daily_trades_count += 1
+            self.daily_trades_history.append(pnl)
+            if pnl < 0:
+                self.daily_consecutive_losses += 1
+            elif pnl > 0:
+                self.daily_consecutive_losses = 0
+
+            exit_t = str(t.get("exit_time", "")).strip()
+            if exit_t:
+                try:
+                    parsed_exit = datetime.strptime(exit_t, "%d-%b-%Y %H:%M:%S")
+                    ist_tz = getattr(self.config, "IST", None)
+                    if ist_tz is not None:
+                        parsed_exit = parsed_exit.replace(tzinfo=ist_tz)
+                    if self.last_exit_time is None or parsed_exit > self.last_exit_time:
+                        self.last_exit_time = parsed_exit
+                except ValueError:
+                    pass
+
+        if open_positions:
+            for pos in open_positions.values():
+                if str(pos.get("entry_time", "")).startswith(today_prefix):
+                    self.daily_trades_count += 1
+
+        self.max_daily_loss = self.capital * (self.config.MAX_DAILY_LOSS_PERCENT / 100.0)
+        self.risk_per_trade_amount = self.capital * (self.config.RISK_PER_TRADE_PERCENT / 100.0)
+        if self.daily_pnl <= -self.max_daily_loss:
+            self.is_circuit_breaker_tripped = True
+
     def update_market_context(self, regime: str = "BALANCED_TREND", adx: float = 20.0):
         """Dynamically informs RiskManager of live market structure and trend strength."""
         self.market_regime = regime

@@ -2,12 +2,20 @@ name: Nifty 50 Algo Trading Bot Runner
 
 on:
   schedule:
-    # Triggers Monday to Friday at 03:39 UTC (09:09 AM IST) and 03:44 UTC (09:14 AM IST)
-    - cron: '39 3 * * 1-5'
-    - cron: '44 3 * * 1-5'
+    # Multi-window staggered schedules compensate for GitHub Actions free-tier cron queue delays
+    # (Historical runs showed 9-14h delays on 03:39 UTC; overnight crons land cleanly in IST morning).
+    # Triggers outside 07:45-15:10 IST exit in ~20s without consuming runner minutes or blocking open.
+    - cron: '0 16 * * 0-4'   # 21:30 IST Sun-Thu
+    - cron: '0 18 * * 0-4'   # 23:30 IST Sun-Thu
+    - cron: '0 20 * * 0-4'   # 01:30 IST Mon-Fri
+    - cron: '0 22 * * 0-4'   # 03:30 IST Mon-Fri
+    - cron: '0 0 * * 1-5'    # 05:30 IST Mon-Fri
+    - cron: '0 2 * * 1-5'    # 07:30 IST Mon-Fri
+    - cron: '44 3 * * 1-5'   # 09:14 IST Mon-Fri (+6h = 15:14 IST, safely after 15:10 square-off)
+    - cron: '15 4 * * 1-5'   # 09:45 IST Mon-Fri (morning safety net)
   repository_dispatch: # Allows free external triggers like cron-job.org / Webhooks
     types: [trade_trigger, start_bot, cron_job]
-  workflow_dispatch: # Allows 1-click manual trigger from GitHub web / mobile app anytime
+  workflow_dispatch: # Allows manual trigger OR seamless CI auto-handoff
     inputs:
       mode:
         description: 'Execution Mode (simulate to test now, live for real market hours)'
@@ -17,6 +25,11 @@ on:
         options:
           - live
           - simulate
+      handoff_count:
+        description: 'Internal auto-handoff hop count (0 for normal start)'
+        required: false
+        default: '0'
+        type: string
 
 concurrency:
   group: nifty-trading-bot-execution
@@ -24,6 +37,7 @@ concurrency:
 
 permissions:
   contents: write
+  actions: write
 
 jobs:
   run-trading-bot:
@@ -48,6 +62,7 @@ jobs:
           pip install -r requirements.txt
 
       - name: Run Nifty 50 Algo Trading Bot
+        id: bot
         env:
           GOOGLE_TOKEN_JSON: ${{ secrets.GOOGLE_TOKEN_JSON }}
           TRADING_MODE: ${{ secrets.TRADING_MODE || 'PAPER' }}
@@ -59,12 +74,13 @@ jobs:
           KOTAK_MOBILE_NUMBER: ${{ secrets.KOTAK_MOBILE_NUMBER }}
           KOTAK_MPIN: ${{ secrets.KOTAK_MPIN }}
           KOTAK_TOTP_KEY: ${{ secrets.KOTAK_TOTP_KEY }}
+          HANDOFF_COUNT: ${{ inputs.handoff_count || '0' }}
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.mode }}" = "simulate" ]; then
             echo "Running in SIMULATION / REPLAY mode..."
             python run_bot.py --simulate
           else
-            echo "Running in LIVE MARKET mode..."
+            echo "Running in LIVE MARKET mode (handoff_count=${HANDOFF_COUNT})..."
             python run_bot.py
           fi
 
@@ -75,4 +91,24 @@ jobs:
           git config --global user.email "github-actions[bot]@users.noreply.github.com"
           git add logs/paper_trades_journal.json dashboard/report.html config/adaptive_weights.json || true
           git commit -m "Auto-update trade journal, dashboard and AI adaptive weights [skip ci]" || echo "No changes to commit"
+          git pull --rebase origin main || true
           git push origin main || echo "Push skipped or not needed"
+
+      - name: Trigger Continuation Session (Auto-Handoff)
+        if: steps.bot.outputs.needs_handoff == 'true'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const currentHandoff = parseInt('${{ inputs.handoff_count || 0 }}', 10) || 0;
+            const nextHandoff = String(currentHandoff + 1);
+            await github.rest.actions.createWorkflowDispatch({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              workflow_id: 'trade_bot.yml',
+              ref: 'main',
+              inputs: {
+                mode: 'live',
+                handoff_count: nextHandoff
+              }
+            });
+            console.log(`Dispatched seamless continuation run (handoff_count=${nextHandoff})`);

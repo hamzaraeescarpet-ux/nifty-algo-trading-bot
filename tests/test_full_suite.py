@@ -173,6 +173,53 @@ def test_agile_momentum_and_target():
     assert not can_after_2_loss, "2 consecutive losses must still pause the session"
     print(f" [PASS] Situation-driven trade governance & +15.0 pt Target verified (6th trade allowed when profitable, paused on 2 losses)")
 
+def test_ci_handoff_and_state_recovery():
+    import tempfile
+    from execution.paper_engine import PaperExecutionEngine
+    from run_bot import should_exit_early_for_ci_standby, is_ci_handoff_due
+
+    # 1. CI standby & handoff logic checks
+    assert should_exit_early_for_ci_standby("05:30", ci_mode=True) is True
+    assert should_exit_early_for_ci_standby("08:00", ci_mode=True) is False
+    assert should_exit_early_for_ci_standby("05:30", ci_mode=False) is False
+    assert is_ci_handoff_due(335.0, "14:50", ci_mode=True, handoff_count=0) is True
+    assert is_ci_handoff_due(335.0, "15:11", ci_mode=True, handoff_count=0) is False
+    assert is_ci_handoff_due(335.0, "14:50", ci_mode=True, handoff_count=2) is False
+
+    # 2. PaperExecutionEngine open position & RiskManager daily state persistence across restart
+    with tempfile.TemporaryDirectory() as tmpdir:
+        pe1 = PaperExecutionEngine(initial_capital=100000.0, journal_dir=tmpdir)
+        pos = pe1.execute_order(
+            symbol="NIFTY 25900 CE",
+            signal="BUY",
+            price=120.0,
+            quantity=25,
+            stop_loss=115.0,
+            target=135.0,
+            reason="Test Handoff",
+            atr=12.0,
+        )
+        pos["option_type"] = "CE"
+        pos["entry_spot"] = 25910.0
+        pe1.save_state()
+
+        pe2 = PaperExecutionEngine(initial_capital=100000.0, journal_dir=tmpdir)
+        assert "NIFTY 25900 CE" in pe2.open_positions, "Open position must survive CI handoff reload"
+        assert pe2.open_positions["NIFTY 25900 CE"]["entry_spot"] == 25910.0
+
+        today_str = settings.get_now_ist().strftime("%d-%b-%Y")
+        sample_history = [
+            {"entry_time": f"{today_str} 09:40:00", "exit_time": f"{today_str} 09:50:00", "pnl": 200.0},
+            {"entry_time": f"{today_str} 10:05:00", "exit_time": f"{today_str} 10:15:00", "pnl": -125.0},
+        ]
+        rm_restored = RiskManager()
+        rm_restored.restore_daily_state(sample_history, settings.get_now_ist().date(), pe2.open_positions)
+        assert rm_restored.daily_pnl == 75.0, f"Expected 75.0, got {rm_restored.daily_pnl}"
+        assert rm_restored.daily_trades_count == 3, f"Expected 3 trades (2 closed + 1 open), got {rm_restored.daily_trades_count}"
+        assert rm_restored.daily_consecutive_losses == 1
+        assert rm_restored.last_exit_time is not None
+    print(" [PASS] CI Standby Guard, Auto-Handoff trigger, and intraday state recovery verified!")
+
 if __name__ == "__main__":
     test_opening_filter()
     test_htf_trend_filter()
@@ -180,5 +227,6 @@ if __name__ == "__main__":
     test_breakout_volume_and_cooldown()
     test_twap_fallback_and_trailing_sl()
     test_agile_momentum_and_target()
+    test_ci_handoff_and_state_recovery()
     test_kotak_ltp_live()
     print("\nALL VERIFICATION TESTS COMPLETED SUCCESSFULLY!")

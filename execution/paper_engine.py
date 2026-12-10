@@ -27,15 +27,26 @@ class PaperExecutionEngine:
         self._load_journal()
 
     def _load_journal(self):
-        """Loads previous paper trade history if exists."""
+        """Loads previous paper trade history and any open positions if exists."""
         if self.journal_file.exists():
             try:
                 with open(self.journal_file, "r") as f:
                     data = json.load(f)
                     self.balance = data.get("balance", self.initial_capital)
                     self.trade_history = data.get("history", [])
+                    open_list = data.get("open_positions", [])
+                    if isinstance(open_list, list):
+                        self.open_positions = {
+                            pos["symbol"]: pos
+                            for pos in open_list
+                            if isinstance(pos, dict) and pos.get("symbol")
+                        }
             except Exception:
                 pass
+
+    def save_state(self):
+        """Public helper to flush current positions and history to disk."""
+        self._save_journal()
 
     def _save_journal(self):
         """Persists current trade history to JSON file."""
