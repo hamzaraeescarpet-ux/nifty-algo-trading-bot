@@ -220,6 +220,33 @@ def test_ci_handoff_and_state_recovery():
         assert rm_restored.last_exit_time is not None
     print(" [PASS] CI Standby Guard, Auto-Handoff trigger, and intraday state recovery verified!")
 
+def test_bulletproof_live_ltp_and_holiday_guard():
+    from run_bot import get_option_mark_prices, is_todays_market_candle_present
+
+    class DummyBroker:
+        def get_live_option_ltp(self, strike, option_type):
+            assert strike == 25900 and option_type == "CE"
+            return 134.55
+
+    pos = {"symbol": "NIFTY 25900 CE", "entry_price": 120.0, "entry_spot": 25900.0}
+    c, h, l = get_option_mark_prices(pos, 25920.0, 25930.0, 25895.0, kotak_broker=DummyBroker())
+    assert (c, h, l) == (134.6, 134.6, 134.6), f"Expected live Kotak LTP mark (134.6), got {(c, h, l)}"
+
+    # Fallback delta mark when broker is unavailable
+    c2, h2, l2 = get_option_mark_prices(pos, 25920.0, 25930.0, 25895.0, kotak_broker=None)
+    assert c2 == 130.0 and h2 == 135.0 and l2 == 117.5, f"Unexpected fallback mark {(c2, h2, l2)}"
+
+    # Holiday / stale candle detection
+    today_ist = settings.get_now_ist().date()
+    stale_idx = pd.date_range("2026-12-01 09:15", periods=2, freq="5min", tz=settings.IST)
+    stale_df = pd.DataFrame({"Close": [25800, 25810]}, index=stale_idx)
+    assert is_todays_market_candle_present(stale_df, today_ist) is False
+
+    fresh_idx = pd.DatetimeIndex([datetime.combine(today_ist, time(9, 20), tzinfo=settings.IST)])
+    fresh_df = pd.DataFrame({"Close": [25820]}, index=fresh_idx)
+    assert is_todays_market_candle_present(fresh_df, today_ist) is True
+    print(" [PASS] Live Kotak LTP exit pricing, fallback delta mark, and NSE holiday guard verified!")
+
 if __name__ == "__main__":
     test_opening_filter()
     test_htf_trend_filter()
@@ -228,5 +255,6 @@ if __name__ == "__main__":
     test_twap_fallback_and_trailing_sl()
     test_agile_momentum_and_target()
     test_ci_handoff_and_state_recovery()
+    test_bulletproof_live_ltp_and_holiday_guard()
     test_kotak_ltp_live()
     print("\nALL VERIFICATION TESTS COMPLETED SUCCESSFULLY!")

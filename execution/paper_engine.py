@@ -57,8 +57,10 @@ class PaperExecutionEngine:
             "history": self.trade_history,
             "open_positions": list(self.open_positions.values())
         }
-        with open(self.journal_file, "w") as f:
+        tmp_file = self.journal_file.with_suffix(".json.tmp")
+        with open(tmp_file, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=4, default=str)
+        os.replace(tmp_file, self.journal_file)
 
         try:
             from dashboard.generate_report import generate_static_report

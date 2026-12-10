@@ -15,6 +15,18 @@ class KotakNeoBroker:
         self.config = config
         self.client = None
         self.is_authenticated = False
+        self._oc_cache = None
+        self._oc_time = 0.0
+        self._last_reconnect_attempt = 0.0
+
+    def _try_reconnect(self) -> bool:
+        """Attempts a throttled TOTP re-login if the mid-day broker session expired."""
+        now_ts = time.time()
+        if (now_ts - self._last_reconnect_attempt) < 60:
+            return False
+        self._last_reconnect_attempt = now_ts
+        print("[KotakNeoBroker] Session refresh triggered. Re-authenticating...")
+        return self.connect()
 
     def connect(self) -> bool:
         """Authenticates with Kotak Neo Trade API v2 using Consumer Key, TOTP & MPIN."""
@@ -67,18 +79,27 @@ class KotakNeoBroker:
 
         # Check cache (10 seconds freshness)
         now_ts = time.time()
-        if hasattr(self, "_oc_cache") and self._oc_cache and (now_ts - getattr(self, "_oc_time", 0)) < 10:
+        if self._oc_cache and (now_ts - self._oc_time) < 10:
             oc = self._oc_cache
         else:
-            try:
-                oc = self.client.option_chain(exchange="nse_fo", underlying="NIFTY")
-                if oc and isinstance(oc, dict):
-                    self._oc_cache = oc
-                    self._oc_time = now_ts
-                else:
+            oc = None
+            for attempt in range(2):
+                try:
+                    resp = self.client.option_chain(exchange="nse_fo", underlying="NIFTY")
+                    if resp and isinstance(resp, dict) and ("call" in resp or "put" in resp):
+                        self._oc_cache = resp
+                        self._oc_time = now_ts
+                        oc = resp
+                        break
+                    if attempt == 0 and self._try_reconnect():
+                        continue
                     return None
-            except Exception as e:
-                print(f"[KotakNeoBroker] Error fetching option_chain: {e}")
+                except Exception as e:
+                    if attempt == 0 and self._try_reconnect():
+                        continue
+                    print(f"[KotakNeoBroker] Error fetching option_chain: {e}")
+                    return None
+            if oc is None:
                 return None
 
         try:

@@ -1,3 +1,4 @@
+import time
 import pandas as pd
 import yfinance as yf
 from datetime import datetime, timedelta
@@ -28,32 +29,41 @@ class MarketDataFetcher:
         """
         # Ensure NSE suffix
         ticker = symbol if symbol.endswith(".NS") or symbol.startswith("^") else f"{symbol}.NS"
-        
-        try:
-            df = yf.download(
-                tickers=ticker,
-                period=period,
-                interval=interval,
-                progress=False,
-                auto_adjust=True
-            )
-            
-            if df.empty or len(df) < 20:
-                print(f"[DataFetcher] Warning: No/insufficient data received for {ticker}")
+
+        max_attempts = 3
+        for attempt in range(1, max_attempts + 1):
+            try:
+                df = yf.download(
+                    tickers=ticker,
+                    period=period,
+                    interval=interval,
+                    progress=False,
+                    auto_adjust=True
+                )
+
+                if df is None or df.empty or len(df) < 20:
+                    if attempt < max_attempts:
+                        time.sleep(2)
+                        continue
+                    print(f"[DataFetcher] Warning: No/insufficient data received for {ticker}")
+                    return None
+
+                # Handle MultiIndex columns if returned by newer yfinance versions
+                if isinstance(df.columns, pd.MultiIndex):
+                    df.columns = df.columns.get_level_values(0)
+
+                # Standardize column names
+                df = df[['Open', 'High', 'Low', 'Close', 'Volume']].copy()
+                df.dropna(inplace=True)
+                return df
+
+            except Exception as e:
+                if attempt < max_attempts:
+                    time.sleep(2)
+                    continue
+                print(f"[DataFetcher] Error fetching data for {ticker}: {e}")
                 return None
-                
-            # Handle MultiIndex columns if returned by newer yfinance versions
-            if isinstance(df.columns, pd.MultiIndex):
-                df.columns = df.columns.get_level_values(0)
-                
-            # Standardize column names
-            df = df[['Open', 'High', 'Low', 'Close', 'Volume']].copy()
-            df.dropna(inplace=True)
-            return df
-            
-        except Exception as e:
-            print(f"[DataFetcher] Error fetching data for {ticker}: {e}")
-            return None
+        return None
 
     def get_latest_candle(self, symbol: str, interval: str = "5m") -> Optional[pd.Series]:
         """Fetches the latest completed candle for real-time paper trading updates."""

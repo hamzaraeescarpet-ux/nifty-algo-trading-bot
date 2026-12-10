@@ -85,6 +85,60 @@ def write_github_output(key: str, value: str):
         except Exception as e:
             print(f"[CI] Warning: unable to write GITHUB_OUTPUT: {e}")
 
+def parse_option_contract(pos: dict) -> tuple:
+    """Extracts (strike: int, option_type: str) from position dict or symbol like 'NIFTY 25900 CE'."""
+    opt_type = str(pos.get("option_type") or "").upper()
+    strike = pos.get("strike")
+    parts = str(pos.get("symbol", "")).split()
+    if not strike and len(parts) >= 2:
+        try:
+            strike = int(float(parts[1]))
+        except (ValueError, TypeError):
+            strike = None
+    if not opt_type and len(parts) >= 3:
+        opt_type = parts[2].upper()
+    return strike, (opt_type if opt_type in ("CE", "PE") else "CE")
+
+def get_option_mark_prices(pos: dict, spot_close: float, spot_high: float, spot_low: float, kotak_broker=None) -> tuple:
+    """
+    Returns (curr_price, high_price, low_price) for an open option position.
+    Uses real-time Kotak Neo option_chain LTP first, falling back to spot-delta estimation.
+    """
+    strike, opt_type = parse_option_contract(pos)
+    if kotak_broker and strike and hasattr(kotak_broker, "get_live_option_ltp"):
+        live_ltp = kotak_broker.get_live_option_ltp(strike, opt_type)
+        if live_ltp is not None and live_ltp > 0:
+            price = round(float(live_ltp), 1)
+            return price, price, price
+
+    entry_price = float(pos["entry_price"])
+    entry_spot = float(pos.get("entry_spot") or spot_close)
+    if opt_type == "CE":
+        curr = max(1.0, entry_price + (spot_close - entry_spot) * settings.OPTION_DELTA)
+        high = max(curr, entry_price + (spot_high - entry_spot) * settings.OPTION_DELTA)
+        low = max(1.0, min(curr, entry_price + (spot_low - entry_spot) * settings.OPTION_DELTA))
+    else:
+        curr = max(1.0, entry_price + (entry_spot - spot_close) * settings.OPTION_DELTA)
+        high = max(curr, entry_price + (entry_spot - spot_low) * settings.OPTION_DELTA)
+        low = max(1.0, min(curr, entry_price + (entry_spot - spot_high) * settings.OPTION_DELTA))
+    return round(curr, 1), round(high, 1), round(low, 1)
+
+def is_todays_market_candle_present(df, current_day) -> bool:
+    """Checks if the latest DataFrame bar belongs to today's IST trading date (filters NSE holidays & pre-open stale bars)."""
+    if df is None or df.empty:
+        return False
+    last_ts = df.index[-1]
+    if not hasattr(last_ts, "date"):
+        return True
+    try:
+        if getattr(last_ts, "tzinfo", None) is not None:
+            candle_date = last_ts.astimezone(settings.IST).date()
+        else:
+            candle_date = last_ts.date()
+        return candle_date == current_day
+    except Exception:
+        return True
+
 def is_market_open(now_ist: datetime = None) -> bool:
     """Checks if today is a weekday and current time is within Indian market hours (09:15 to 15:10 IST)."""
     if now_ist is None:
@@ -335,6 +389,7 @@ def main():
 
     print(f"\n[Bot Engine] Active trading loop started at {settings.get_now_ist().strftime('%H:%M:%S')} IST...")
     iteration = 1
+    stale_holiday_scans = 0
     current_day = settings.get_now_ist().date()
     risk_manager.restore_daily_state(paper_broker.trade_history, current_day, paper_broker.open_positions)
     if risk_manager.daily_trades_count > 0 or paper_broker.open_positions:
@@ -352,6 +407,7 @@ def main():
             # Check new day reset
             if now_ist.date() != current_day:
                 current_day = now_ist.date()
+                stale_holiday_scans = 0
                 risk_manager.reset_daily_metrics()
                 print(f"\n[{now_str} IST] New trading day started. Resetting daily metrics.")
 
@@ -369,13 +425,20 @@ def main():
             # 15:10 IST EOD Square-off check
             if time_hm >= settings.SQUARE_OFF_TIME:
                 print(f"\n[{now_str} IST] Intraday Square-off time reached ({settings.SQUARE_OFF_TIME} IST)!")
-                # Force square-off all open positions
+                # Force square-off all open positions at authentic live LTP / spot-delta mark
                 open_keys = list(paper_broker.open_positions.keys())
+                eod_spot = None
+                if open_keys:
+                    eod_df = fetcher.get_historical_data(settings.INDEX_SYMBOL, interval=settings.TIMEFRAME, period="1d")
+                    if eod_df is not None and not eod_df.empty:
+                        eod_spot = float(eod_df.iloc[-1]["Close"])
+
                 for symbol in open_keys:
                     pos = paper_broker.open_positions[symbol]
-                    opt_type = pos.get("option_type", "CE")
-                    entry_spot = pos.get("entry_spot", pos["entry_price"])
-                    curr_opt_price = pos["entry_price"]
+                    ref_spot = eod_spot if eod_spot is not None else float(pos.get("entry_spot") or 0.0)
+                    curr_opt_price, _, _ = get_option_mark_prices(
+                        pos, ref_spot, ref_spot, ref_spot, kotak_broker=kotak_broker
+                    )
                     closed = paper_broker.update_and_check_exits(
                         symbol=symbol,
                         high_price=curr_opt_price,
@@ -390,18 +453,24 @@ def main():
 
                 print(f"[{now_str} IST] Finalizing EOD summaries on Google Sheets...")
                 if paper_broker.sheets_sync:
-                    paper_broker.sheets_sync.update_summaries_from_history(
-                        paper_broker.trade_history,
-                        paper_broker.balance,
-                        paper_broker.initial_capital
-                    )
+                    try:
+                        paper_broker.sheets_sync.update_summaries_from_history(
+                            paper_broker.trade_history,
+                            paper_broker.balance,
+                            paper_broker.initial_capital
+                        )
+                    except Exception as e:
+                        print(f"[{now_str} IST] Google Sheets EOD sync warning: {e}")
 
                 # AI Self-Learning & Auto-Optimization Cycle
-                self_learning_engine.run_eod_cycle(
-                    paper_broker.trade_history,
-                    data_fetcher=fetcher,
-                    sheets_sync=paper_broker.sheets_sync
-                )
+                try:
+                    self_learning_engine.run_eod_cycle(
+                        paper_broker.trade_history,
+                        data_fetcher=fetcher,
+                        sheets_sync=paper_broker.sheets_sync
+                    )
+                except Exception as e:
+                    print(f"[{now_str} IST] Self-Learning EOD warning: {e}")
 
                 paper_broker.print_performance_table()
                 print(f"[{now_str} IST] All trades recorded. Google Sheets synced. Trading day finished successfully!")
@@ -415,26 +484,17 @@ def main():
                     spot_close = float(latest['Close'])
                     spot_high = float(latest['High'])
                     spot_low = float(latest['Low'])
+                    has_today_candle = is_todays_market_candle_present(df, current_day)
 
-                    # A. Manage active positions
+                    # A. Manage active positions (uses live Kotak Option Chain LTP first!)
                     open_keys = list(paper_broker.open_positions.keys())
                     for symbol in open_keys:
                         pos = paper_broker.open_positions[symbol]
-                        opt_type = pos.get("option_type", "CE")
-                        entry_spot = pos.get("entry_spot", spot_close)
+                        curr_opt_price, curr_opt_high, curr_opt_low = get_option_mark_prices(
+                            pos, spot_close, spot_high, spot_low, kotak_broker=kotak_broker
+                        )
 
-                        if opt_type == "CE":
-                            spot_diff = spot_close - entry_spot
-                            curr_opt_price = max(1.0, pos["entry_price"] + spot_diff * settings.OPTION_DELTA)
-                            curr_opt_high = max(curr_opt_price, pos["entry_price"] + (spot_high - entry_spot) * settings.OPTION_DELTA)
-                            curr_opt_low = max(1.0, min(curr_opt_price, pos["entry_price"] + (spot_low - entry_spot) * settings.OPTION_DELTA))
-                        else:  # PE
-                            spot_diff = entry_spot - spot_close
-                            curr_opt_price = max(1.0, pos["entry_price"] + spot_diff * settings.OPTION_DELTA)
-                            curr_opt_high = max(curr_opt_price, pos["entry_price"] + (entry_spot - spot_low) * settings.OPTION_DELTA)
-                            curr_opt_low = max(1.0, min(curr_opt_price, pos["entry_price"] + (entry_spot - spot_high) * settings.OPTION_DELTA))
-
-                        # 1. Active Trailing Stop & Profit Locking evaluated FIRST (tracks candle high)
+                        # 1. Active Trailing Stop & Profit Locking evaluated FIRST
                         updated, new_sl = risk_manager.check_trailing_stop(
                             position=pos,
                             current_price=curr_opt_price,
@@ -461,48 +521,60 @@ def main():
                             risk_manager.update_daily_pnl(closed['pnl'])
                             risk_manager.register_trade_exit(settings.get_now_ist())
 
-                    # Update market context for Dynamic Trade Allocation & Profit Rider
-                    try:
-                        from strategies.indicators import calculate_adx
-                        adx_series = calculate_adx(df)
-                        curr_adx = float(adx_series.iloc[-1]) if not adx_series.empty else 20.0
-                        regime = "TRENDING" if curr_adx >= 25.0 else "CHOPPY"
-                        risk_manager.update_market_context(regime=regime, adx=curr_adx)
-                    except Exception:
-                        pass
+                    if not has_today_candle:
+                        if time_hm >= "09:45" and not paper_broker.open_positions:
+                            stale_holiday_scans += 1
+                            if stale_holiday_scans >= 5:
+                                print(f"\n[{now_str} IST] [Market Holiday] No intraday candles for {current_day} after 09:45 IST (NSE Holiday). Exiting cleanly.")
+                                break
+                        elif iteration % 10 == 1:
+                            print(f"[{now_str} IST] Waiting for today's first live NSE candle...")
+                    else:
+                        stale_holiday_scans = 0
 
-                    # B. Check for new signals if allowed
-                    can_trade, reason = risk_manager.can_open_trade(len(paper_broker.open_positions), current_time=settings.get_now_ist())
-                    if can_trade:
-                        signal_data = opt_strategy.generate_option_signal(df)
-                        if signal_data is not None:
-                            contract = signal_data["instrument"]
-                            if contract not in paper_broker.open_positions:
-                                opt_entry = signal_data["price"]
-                                opt_sl = signal_data["stop_loss"]
-                                opt_tgt = signal_data["target"]
-                                risk_per_share = signal_data["option_risk_per_share"]
+                        # Update market context for Dynamic Trade Allocation & Profit Rider
+                        try:
+                            from strategies.indicators import calculate_adx
+                            adx_series = calculate_adx(df)
+                            curr_adx = float(adx_series.iloc[-1]) if not adx_series.empty else 20.0
+                            regime = "TRENDING" if curr_adx >= 25.0 else "CHOPPY"
+                            risk_manager.update_market_context(regime=regime, adx=curr_adx)
+                        except Exception:
+                            pass
 
-                                risk_amount = risk_manager.risk_per_trade_amount
-                                total_shares = max(settings.OPTION_LOT_SIZE, int((risk_amount / risk_per_share) // settings.OPTION_LOT_SIZE) * settings.OPTION_LOT_SIZE)
-                                total_shares = min(total_shares, settings.OPTION_LOT_SIZE * settings.MAX_OPTION_LOTS)
+                        # B. Check for new signals if allowed
+                        can_trade, reason = risk_manager.can_open_trade(len(paper_broker.open_positions), current_time=settings.get_now_ist())
+                        if can_trade:
+                            signal_data = opt_strategy.generate_option_signal(df)
+                            if signal_data is not None:
+                                contract = signal_data["instrument"]
+                                if contract not in paper_broker.open_positions:
+                                    opt_entry = signal_data["price"]
+                                    opt_sl = signal_data["stop_loss"]
+                                    opt_tgt = signal_data["target"]
+                                    risk_per_share = signal_data["option_risk_per_share"]
 
-                                pos = paper_broker.execute_order(
-                                    symbol=contract,
-                                    signal="BUY",
-                                    price=opt_entry,
-                                    quantity=total_shares,
-                                    stop_loss=opt_sl,
-                                    target=opt_tgt,
-                                    reason=signal_data["reason"],
-                                    atr=signal_data["index_atr"]
-                                )
-                                risk_manager.increment_trade_count()
-                                pos["option_type"] = signal_data["option_type"]
-                                pos["entry_spot"] = signal_data["underlying_price"]
-                                paper_broker.save_state()
-                                print(f"\n[{now_str} IST] [SIGNAL] BUY {total_shares}x {contract} @ Rs. {opt_entry}")
-                                print(f"   SL: Rs. {opt_sl} | Target: Rs. {opt_tgt} | Underlying Spot: {pos['entry_spot']}")
+                                    risk_amount = risk_manager.risk_per_trade_amount
+                                    total_shares = max(settings.OPTION_LOT_SIZE, int((risk_amount / risk_per_share) // settings.OPTION_LOT_SIZE) * settings.OPTION_LOT_SIZE)
+                                    total_shares = min(total_shares, settings.OPTION_LOT_SIZE * settings.MAX_OPTION_LOTS)
+
+                                    pos = paper_broker.execute_order(
+                                        symbol=contract,
+                                        signal="BUY",
+                                        price=opt_entry,
+                                        quantity=total_shares,
+                                        stop_loss=opt_sl,
+                                        target=opt_tgt,
+                                        reason=signal_data["reason"],
+                                        atr=signal_data["index_atr"]
+                                    )
+                                    risk_manager.increment_trade_count()
+                                    pos["strike"] = signal_data.get("strike")
+                                    pos["option_type"] = signal_data["option_type"]
+                                    pos["entry_spot"] = signal_data["underlying_price"]
+                                    paper_broker.save_state()
+                                    print(f"\n[{now_str} IST] [SIGNAL] BUY {total_shares}x {contract} @ Rs. {opt_entry}")
+                                    print(f"   SL: Rs. {opt_sl} | Target: Rs. {opt_tgt} | Underlying Spot: {pos['entry_spot']}")
                 else:
                     if iteration % 10 == 1:
                         print(f"[{now_str} IST] Waiting for next market candle update...")
@@ -511,7 +583,8 @@ def main():
                 print(f"[{now_str} IST] Market scan warning: {e}")
 
             iteration += 1
-            time.sleep(60)
+            # Poll every 10s when an option trade is open for rapid SL/Trailing reaction; 30s when scanning
+            time.sleep(10 if paper_broker.open_positions else 30)
 
     except KeyboardInterrupt:
         print("\n[Bot Engine] Stopping bot...")
