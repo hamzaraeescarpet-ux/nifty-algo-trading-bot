@@ -255,8 +255,9 @@ def test_telegram_notifier_formatting():
     assert tn_off.enabled is False
     assert tn_off.send_message("should skip") is False
 
-    # Formatting verification with trades & HTML special characters
-    tn = TelegramNotifier(bot_token="dummy", chat_id="12345")
+    # Formatting verification with quotes stripped & HTML special characters
+    tn = TelegramNotifier(bot_token=' "dummy" ', chat_id=" '12345' ")
+    assert tn.bot_token == "dummy" and tn.chat_id == "12345" and tn.enabled is True
     today_dt = settings.get_now_ist().date()
     today_str = today_dt.strftime("%d-%b-%Y")
     sample_hist = [

@@ -331,6 +331,13 @@ def main():
     )
     self_learning_engine = SelfLearningEngine()
     notifier = TelegramNotifier()
+    if notifier.enabled:
+        print(f"[Telegram] Mobile notifications ENABLED (chat_id={notifier.chat_id}).")
+    else:
+        print(
+            f"[Telegram] Mobile notifications DISABLED "
+            f"(TELEGRAM_BOT_TOKEN set={bool(notifier.bot_token)}, TELEGRAM_CHAT_ID set={bool(notifier.chat_id)})."
+        )
 
     # If simulation requested, run it right away
     if args.simulate:
