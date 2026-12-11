@@ -19,8 +19,16 @@ class TelegramNotifier:
         self.config = config
         raw_token = bot_token if bot_token is not None else (getattr(config, "TELEGRAM_BOT_TOKEN", "") or os.getenv("TELEGRAM_BOT_TOKEN", ""))
         raw_chat = chat_id if chat_id is not None else (getattr(config, "TELEGRAM_CHAT_ID", "") or os.getenv("TELEGRAM_CHAT_ID", ""))
-        self.bot_token = str(raw_token).strip().strip('"').strip("'").strip()
-        self.chat_id = str(raw_chat).strip().strip('"').strip("'").strip()
+        clean_token = str(raw_token).strip().splitlines()[0] if str(raw_token).strip() else ""
+        clean_token = clean_token.strip().strip('"').strip("'").strip()
+        if clean_token.lower().startswith("bot") and ":" in clean_token:
+            clean_token = clean_token[3:].strip()
+
+        clean_chat = str(raw_chat).strip().splitlines()[0] if str(raw_chat).strip() else ""
+        clean_chat = clean_chat.strip().strip('"').strip("'").strip()
+
+        self.bot_token = clean_token
+        self.chat_id = clean_chat
         self.enabled = bool(self.bot_token and self.chat_id)
 
     def send_message(self, text: str) -> bool:

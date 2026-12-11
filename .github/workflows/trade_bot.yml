@@ -25,6 +25,7 @@ on:
         options:
           - live
           - simulate
+          - test_telegram
       handoff_count:
         description: 'Internal auto-handoff hop count (0 for normal start)'
         required: false
@@ -78,7 +79,10 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           HANDOFF_COUNT: ${{ inputs.handoff_count || '0' }}
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.mode }}" = "simulate" ]; then
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.mode }}" = "test_telegram" ]; then
+            echo "Testing Cloud Telegram Secrets..."
+            python -c "import sys; from notifications.telegram_notifier import TelegramNotifier; tn = TelegramNotifier(); print('Enabled:', tn.enabled, 'token_len:', len(tn.bot_token), 'chat_id_set:', bool(tn.chat_id)); ok = tn.send_message('✅ <b>Cloud Telegram Test Passed!</b>\nGitHub Actions se Telegram connection 100% live hai.'); print('Sent:', ok); sys.exit(0 if ok else 1)"
+          elif [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.mode }}" = "simulate" ]; then
             echo "Running in SIMULATION / REPLAY mode..."
             python run_bot.py --simulate
           else

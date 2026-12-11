@@ -255,7 +255,10 @@ def test_telegram_notifier_formatting():
     assert tn_off.enabled is False
     assert tn_off.send_message("should skip") is False
 
-    # Formatting verification with quotes stripped & HTML special characters
+    # Formatting verification with quotes/bot-prefix stripped & HTML special characters
+    tn_prefixed = TelegramNotifier(bot_token="bot123456:ABC_XYZ\n@extra", chat_id=" '6299108940' ")
+    assert tn_prefixed.bot_token == "123456:ABC_XYZ" and tn_prefixed.chat_id == "6299108940"
+
     tn = TelegramNotifier(bot_token=' "dummy" ', chat_id=" '12345' ")
     assert tn.bot_token == "dummy" and tn.chat_id == "12345" and tn.enabled is True
     today_dt = settings.get_now_ist().date()
