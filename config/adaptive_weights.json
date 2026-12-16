@@ -1,7 +1,7 @@
 {
     "version": "1.0",
-    "last_updated": "15-Dec-2026 15:10:04 IST",
-    "market_regime": "CHOPPY_SIDEWAYS",
+    "last_updated": "16-Dec-2026 15:10:19 IST",
+    "market_regime": "TRENDING_BEARISH",
     "parameters": {
         "supertrend_period": 10,
         "supertrend_multiplier": 3.0,
@@ -19,15 +19,15 @@
         "cooldown_minutes": 7
     },
     "latest_trade_analysis": {
-        "total_trades": 64,
-        "wins": 21,
-        "losses": 43,
-        "breakeven_saves": 22,
-        "win_rate": 32.81,
-        "false_breakouts": 9,
-        "false_breakout_rate": 20.93,
+        "total_trades": 70,
+        "wins": 24,
+        "losses": 46,
+        "breakeven_saves": 23,
+        "win_rate": 34.29,
+        "false_breakouts": 11,
+        "false_breakout_rate": 23.91,
         "premature_reversals": 2,
-        "premature_reversal_rate": 4.65
+        "premature_reversal_rate": 4.35
     },
     "learning_logs": [
         {
@@ -604,6 +604,31 @@
             "win_rate": 32.81,
             "pattern_identified": "False Breakout Trap: Price ne entry ke baad momentum lose kiya aur stop loss hit hua.",
             "action_taken": "Trend confirmation filter (ADX threshold) aur SuperTrend confluence ko aur strict kiya gaya. | Target 1:3.0 (+15 pts) aur Agile ADX 17+ filter active | Dynamic Situation-Driven trade count (0 = unlimited when safe)",
+            "parameters": {
+                "supertrend_period": 10,
+                "supertrend_multiplier": 3.0,
+                "ema_fast": 20,
+                "ema_slow": 50,
+                "rsi_buy_min": 48.0,
+                "rsi_buy_max": 75.0,
+                "rsi_sell_min": 25.0,
+                "rsi_sell_max": 52.0,
+                "adx_min_threshold": 17.0,
+                "breakeven_r_ratio": 0.6,
+                "risk_reward_ratio": 3.0,
+                "atr_sl_multiplier": 1.4,
+                "max_daily_trades": 0,
+                "cooldown_minutes": 7
+            }
+        },
+        {
+            "date": "16-Dec-2026",
+            "time": "15:10:19",
+            "regime": "TRENDING_BEARISH",
+            "total_trades": 70,
+            "win_rate": 34.29,
+            "pattern_identified": "Strong Trend Expansion: Option ne solid rally banayi (+15.0 pts gain). Capital safe raha, par badi rally me profit lock hona zaroori hai.",
+            "action_taken": "Multi-Stage Profit Locking active: +1.1R par +0.5R profit lock aur +1.5R par +1.0R profit lock enforce kiya gaya. | Target 1:3.0 (+15 pts) Risk-Reward | Dynamic Situation-Driven trade count active",
             "parameters": {
                 "supertrend_period": 10,
                 "supertrend_multiplier": 3.0,

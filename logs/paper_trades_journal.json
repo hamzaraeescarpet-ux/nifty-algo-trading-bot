@@ -1,7 +1,7 @@
 {
     "initial_capital": 100000.0,
-    "balance": 102707.5,
-    "total_trades": 69,
+    "balance": 102582.5,
+    "total_trades": 70,
     "history": [
         {
             "trade_id": "TRADE_1_220854",
@@ -1602,6 +1602,30 @@
             "exit_reason": "TRAILING SL HIT",
             "pnl": 0.0,
             "pnl_percent": 0.0
+        },
+        {
+            "trade_id": "TRADE_70_144913",
+            "symbol": "NIFTY 25650 PE",
+            "signal": "BUY",
+            "entry_time": "16-Dec-2026 14:49:13",
+            "entry_price": 150.4,
+            "quantity": 25,
+            "stop_loss": 145.4,
+            "initial_sl": 145.4,
+            "target": 165.4,
+            "atr": 19.58,
+            "reason": "Nifty Index SELL -> NIFTY 25650 PE Triggered (Bearish Confluence: ST Red + VWAP + EMA20 + ADX 32.8 + HTF BEARISH)",
+            "status": "CLOSED",
+            "highest_price": 151.1,
+            "lowest_price": 144.6,
+            "strike": 25650,
+            "option_type": "PE",
+            "entry_spot": 25659.7,
+            "exit_time": "16-Dec-2026 14:51:37",
+            "exit_price": 145.4,
+            "exit_reason": "STOP LOSS HIT",
+            "pnl": -125.0,
+            "pnl_percent": -3.32
         }
     ],
     "open_positions": []
