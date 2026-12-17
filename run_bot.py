@@ -3,7 +3,7 @@ import sys
 import time
 import argparse
 import threading
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 # Setup logging to both console and file
@@ -123,6 +123,87 @@ def get_option_mark_prices(pos: dict, spot_close: float, spot_high: float, spot_
         high = max(curr, entry_price + (entry_spot - spot_low) * settings.OPTION_DELTA)
         low = max(1.0, min(curr, entry_price + (entry_spot - spot_high) * settings.OPTION_DELTA))
     return round(curr, 1), round(high, 1), round(low, 1)
+
+def get_closed_candles_df(df, now_ist: datetime = None, bar_minutes: int = 5):
+    """
+    Returns DataFrame containing only completed candles so entry signals never fire
+    on mid-candle intra-bar spikes. Exits still run every 10s on live option LTP.
+    """
+    if df is None or df.empty or len(df) < 2:
+        return df
+    now_dt = now_ist or settings.get_now_ist()
+    last_ts = df.index[-1]
+    if not hasattr(last_ts, "tzinfo"):
+        return df
+    try:
+        bar_open = last_ts.astimezone(settings.IST) if last_ts.tzinfo is not None else last_ts.replace(tzinfo=settings.IST)
+        if now_dt < (bar_open + timedelta(minutes=bar_minutes)):
+            return df.iloc[:-1]
+    except Exception:
+        pass
+    return df
+
+def _is_live_order_ok(order_res) -> bool:
+    if not isinstance(order_res, dict):
+        return False
+    stat = str(order_res.get("stat", "")).lower()
+    if stat and stat not in ("ok", "success"):
+        return False
+    if order_res.get("errMsg") or order_res.get("error"):
+        return False
+    return bool(order_res.get("nOrdNo") or stat == "ok")
+
+def execute_live_broker_entry(kotak_broker, strike: int, opt_type: str, quantity: int, trading_mode: str = None):
+    """Places a real Kotak Neo F&O BUY order ONLY when TRADING_MODE == 'LIVE'."""
+    mode = str(trading_mode if trading_mode is not None else settings.TRADING_MODE).upper()
+    if mode != "LIVE":
+        return {"skipped": True}
+    if not kotak_broker or not kotak_broker.is_authenticated:
+        print("[LIVE SAFETY] Kotak Neo not authenticated; aborting LIVE BUY order.")
+        return None
+    contract_info = kotak_broker.get_option_contract(strike, opt_type)
+    if not contract_info or not contract_info.get("trading_symbol"):
+        print(f"[LIVE SAFETY] Could not resolve Kotak F&O trading_symbol for {strike} {opt_type}.")
+        return None
+    trd_sym = contract_info["trading_symbol"]
+    order_res = kotak_broker.place_option_order(
+        trading_symbol=trd_sym,
+        transaction_type="B",
+        quantity=quantity,
+        order_type="MKT",
+        product="MIS",
+    )
+    if not _is_live_order_ok(order_res):
+        print(f"[LIVE SAFETY] Broker BUY order rejected for {trd_sym}: {order_res}")
+        return None
+    return {
+        "trading_symbol": trd_sym,
+        "order_id": str(order_res.get("nOrdNo", "")),
+        "ltp": contract_info.get("ltp"),
+    }
+
+def execute_live_broker_exit(kotak_broker, pos: dict, trading_mode: str = None) -> bool:
+    """Places a real Kotak Neo F&O SELL exit order ONLY when TRADING_MODE == 'LIVE'."""
+    mode = str(trading_mode if trading_mode is not None else settings.TRADING_MODE).upper()
+    if mode != "LIVE":
+        return True
+    trd_sym = pos.get("broker_symbol")
+    if not trd_sym:
+        strike, opt_type = parse_option_contract(pos)
+        if kotak_broker and strike:
+            info = kotak_broker.get_option_contract(strike, opt_type)
+            trd_sym = info.get("trading_symbol") if info else None
+    if not trd_sym or not kotak_broker or not kotak_broker.is_authenticated:
+        print(f"[LIVE SAFETY] Unable to execute broker SELL exit for {pos.get('symbol')}.")
+        return False
+    order_res = kotak_broker.place_option_order(
+        trading_symbol=trd_sym,
+        transaction_type="S",
+        quantity=int(pos.get("quantity", settings.OPTION_LOT_SIZE)),
+        order_type="MKT",
+        product="MIS",
+    )
+    return _is_live_order_ok(order_res)
 
 def is_todays_market_candle_present(df, current_day) -> bool:
     """Checks if the latest DataFrame bar belongs to today's IST trading date (filters NSE holidays & pre-open stale bars)."""
@@ -450,6 +531,7 @@ def main():
                     curr_opt_price, _, _ = get_option_mark_prices(
                         pos, ref_spot, ref_spot, ref_spot, kotak_broker=kotak_broker
                     )
+                    execute_live_broker_exit(kotak_broker, pos)
                     closed = paper_broker.update_and_check_exits(
                         symbol=symbol,
                         high_price=curr_opt_price,
@@ -535,6 +617,9 @@ def main():
                             print(f"[TRAILING SL] {symbol}: Stop-Loss moved from Rs. {old_sl} to Rs. {new_sl} (Profit Locked!)")
 
                         # 2. Evaluate Exits against Target and (newly updated) Trailing SL
+                        would_exit = (curr_opt_low <= pos["stop_loss"]) or (curr_opt_high >= pos["target"])
+                        if would_exit:
+                            execute_live_broker_exit(kotak_broker, pos)
                         closed = paper_broker.update_and_check_exits(
                             symbol=symbol,
                             high_price=curr_opt_high,
@@ -578,10 +663,11 @@ def main():
                         except Exception:
                             pass
 
-                        # B. Check for new signals if allowed
+                        # B. Check for new signals ONLY on closed 5m candles (blocks intra-bar fakeouts)
                         can_trade, reason = risk_manager.can_open_trade(len(paper_broker.open_positions), current_time=settings.get_now_ist())
                         if can_trade:
-                            signal_data = opt_strategy.generate_option_signal(df)
+                            closed_df = get_closed_candles_df(df, now_ist=now_ist, bar_minutes=5)
+                            signal_data = opt_strategy.generate_option_signal(closed_df)
                             if signal_data is not None:
                                 contract = signal_data["instrument"]
                                 if contract not in paper_broker.open_positions:
@@ -593,6 +679,15 @@ def main():
                                     risk_amount = risk_manager.risk_per_trade_amount
                                     total_shares = max(settings.OPTION_LOT_SIZE, int((risk_amount / risk_per_share) // settings.OPTION_LOT_SIZE) * settings.OPTION_LOT_SIZE)
                                     total_shares = min(total_shares, settings.OPTION_LOT_SIZE * settings.MAX_OPTION_LOTS)
+
+                                    live_exec = execute_live_broker_entry(
+                                        kotak_broker,
+                                        signal_data.get("strike"),
+                                        signal_data["option_type"],
+                                        total_shares,
+                                    )
+                                    if live_exec is None:
+                                        continue
 
                                     pos = paper_broker.execute_order(
                                         symbol=contract,
@@ -608,6 +703,9 @@ def main():
                                     pos["strike"] = signal_data.get("strike")
                                     pos["option_type"] = signal_data["option_type"]
                                     pos["entry_spot"] = signal_data["underlying_price"]
+                                    if isinstance(live_exec, dict) and live_exec.get("trading_symbol"):
+                                        pos["broker_symbol"] = live_exec["trading_symbol"]
+                                        pos["broker_order_id"] = live_exec.get("order_id", "")
                                     paper_broker.save_state()
                                     notifier.send_trade_entry(pos)
                                     print(f"\n[{now_str} IST] [SIGNAL] BUY {total_shares}x {contract} @ Rs. {opt_entry}")

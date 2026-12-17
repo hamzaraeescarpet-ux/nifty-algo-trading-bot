@@ -68,85 +68,134 @@ class KotakNeoBroker:
             self.is_authenticated = False
             return False
 
-    def get_live_option_ltp(self, strike: int, option_type: str) -> Optional[float]:
-        """
-        Fetches real-time LTP of Nifty option contract from Kotak Neo using option_chain.
-        Matches broker chart tick-to-tick with zero error.
-        Includes 10-second caching to minimize redundant API calls.
-        """
+    def _fetch_option_chain(self) -> Optional[Dict[str, Any]]:
+        """Fetches and caches (10s) the NIFTY option chain with automatic session reconnect."""
         if not self.is_authenticated or self.client is None:
             return None
 
-        # Check cache (10 seconds freshness)
         now_ts = time.time()
         if self._oc_cache and (now_ts - self._oc_time) < 10:
-            oc = self._oc_cache
-        else:
-            oc = None
-            for attempt in range(2):
-                try:
-                    resp = self.client.option_chain(exchange="nse_fo", underlying="NIFTY")
-                    if resp and isinstance(resp, dict) and ("call" in resp or "put" in resp):
-                        self._oc_cache = resp
-                        self._oc_time = now_ts
-                        oc = resp
-                        break
-                    if attempt == 0 and self._try_reconnect():
-                        continue
-                    return None
-                except Exception as e:
-                    if attempt == 0 and self._try_reconnect():
-                        continue
-                    print(f"[KotakNeoBroker] Error fetching option_chain: {e}")
-                    return None
-            if oc is None:
+            return self._oc_cache
+
+        for attempt in range(2):
+            try:
+                resp = self.client.option_chain(exchange="nse_fo", underlying="NIFTY")
+                if resp and isinstance(resp, dict) and ("call" in resp or "put" in resp):
+                    self._oc_cache = resp
+                    self._oc_time = now_ts
+                    return resp
+                if attempt == 0 and self._try_reconnect():
+                    continue
                 return None
+            except Exception as e:
+                if attempt == 0 and self._try_reconnect():
+                    continue
+                print(f"[KotakNeoBroker] Error fetching option_chain: {e}")
+                return None
+        return None
+
+    def get_option_contract(self, strike: int, option_type: str) -> Optional[Dict[str, Any]]:
+        """
+        Resolves the nearest-expiry NIFTY option contract from Kotak Neo option_chain,
+        returning trading_symbol (e.g. NIFTY26D2225550PE), live LTP, expiry, volume, and OI.
+        """
+        oc = self._fetch_option_chain()
+        if not oc:
+            return None
 
         try:
             contracts = oc.get("call" if option_type.upper() == "CE" else "put", [])
-            strike_str = str(strike)
+            strike_str = str(int(strike))
+            today_str = self.config.get_now_ist().strftime("%Y-%m-%d")
+            matches = []
             for item in contracts:
                 inst = item.get("inst", {})
                 if str(inst.get("strkPrc")) == strike_str:
                     quote = item.get("quote", {})
-                    ltp = quote.get("ltp")
-                    if ltp is not None:
-                        val = float(ltp)
-                        if val > 0:
-                            return val
+                    oi = item.get("oi", {})
+                    ltp_raw = quote.get("ltp")
+                    ltp = float(ltp_raw) if ltp_raw is not None else 0.0
+                    exp = str(inst.get("exp", "9999-99-99"))
+                    matches.append({
+                        "trading_symbol": str(inst.get("symbol", "")),
+                        "neo_symbol": str(inst.get("neoSymbol", "")),
+                        "ltp": ltp,
+                        "expiry": exp,
+                        "volume": int(float(quote.get("vol") or 0)),
+                        "oi": int(float(oi.get("cur") or 0)),
+                    })
+
+            if not matches:
+                return None
+            # Prefer nearest active expiry >= today
+            upcoming = [m for m in matches if m["expiry"] >= today_str]
+            pool = upcoming if upcoming else matches
+            pool.sort(key=lambda m: m["expiry"])
+            return pool[0]
         except Exception as e:
-            print(f"[KotakNeoBroker] Could not parse LTP for {strike} {option_type}: {e}")
+            print(f"[KotakNeoBroker] Could not parse option contract for {strike} {option_type}: {e}")
         return None
+
+    def get_live_option_ltp(self, strike: int, option_type: str) -> Optional[float]:
+        """Fetches real-time LTP of the nearest-expiry NIFTY option contract."""
+        contract = self.get_option_contract(strike, option_type)
+        if contract and contract.get("ltp", 0.0) > 0:
+            return contract["ltp"]
+        return None
+
+    def place_option_order(
+        self,
+        trading_symbol: str,
+        transaction_type: str,  # "B" for Buy, "S" for Sell
+        quantity: int,
+        order_type: str = "MKT",
+        price: str = "0",
+        product: str = "MIS",
+        exchange_segment: str = "nse_fo"
+    ) -> Optional[Dict[str, Any]]:
+        """Places a real NIFTY F&O option order on Kotak Neo API v2."""
+        if not self.is_authenticated or self.client is None:
+            print("[KotakNeoBroker] Not authenticated. Cannot place live F&O order.")
+            return None
+        if not trading_symbol or int(quantity) <= 0 or transaction_type not in ("B", "S"):
+            print(f"[KotakNeoBroker] Invalid order params: {trading_symbol} {transaction_type} qty={quantity}")
+            return None
+
+        try:
+            order_res = self.client.place_order(
+                exchange_segment=exchange_segment,
+                product=product,
+                price=str(price),
+                order_type=order_type,
+                quantity=str(int(quantity)),
+                validity="DAY",
+                trading_symbol=trading_symbol,
+                transaction_type=transaction_type
+            )
+            print(f"[KotakNeoBroker] LIVE F&O Order ({transaction_type} {quantity}x {trading_symbol}): {order_res}")
+            return order_res
+        except Exception as e:
+            print(f"[KotakNeoBroker] Live F&O order failed for {trading_symbol}: {e}")
+            return None
 
     def place_order(
         self,
         symbol: str,
-        transaction_type: str, # "B" for Buy, "S" for Sell
+        transaction_type: str,  # "B" for Buy, "S" for Sell
         quantity: int,
-        order_type: str = "MKT", # "MKT" or "L"
+        order_type: str = "MKT",
         price: str = "0",
-        product: str = "MIS" # "MIS" for Intraday, "CNC" for Delivery
+        product: str = "MIS",
+        exchange_segment: str = "NSE"
     ) -> Optional[Dict[str, Any]]:
-        """Places live order on Kotak Neo API."""
-        if not self.is_authenticated or self.client is None:
-            print("[KotakNeoBroker] Not authenticated. Cannot place live order.")
-            return None
-
-        # Clean symbol format for Kotak Neo (e.g. RELIANCE-EQ)
-        clean_symbol = symbol.replace(".NS", "-EQ")
-
-        try:
-            order_res = self.client.place_order(
-                exchange_segment="NSE",
-                product=product,
-                price=price,
-                order_type=order_type,
-                quantity=str(quantity),
-                validity="DAY",
-                trading_symbol=clean_symbol,
-                transaction_type=transaction_type
-            )
-            return order_res
-        except Exception as e:
-            print(f"[KotakNeoBroker] Order placement failed for {clean_symbol}: {e}")
-            return None
+        """Places live order on Kotak Neo API (supports both NSE equity and nse_fo options)."""
+        clean_symbol = symbol.replace(".NS", "-EQ") if exchange_segment == "NSE" else symbol
+        return self.place_option_order(
+            trading_symbol=clean_symbol,
+            transaction_type=transaction_type,
+            quantity=quantity,
+            order_type=order_type,
+            price=price,
+            product=product,
+            exchange_segment=exchange_segment
+        )

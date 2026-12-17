@@ -126,14 +126,16 @@ def test_twap_fallback_and_trailing_sl():
     assert float(vwap.iloc[-1]) > float(df["Close"].iloc[-1]), "TWAP fallback should track session mean, not single bar"
     print(f" [PASS] Zero-volume Index VWAP/TWAP fallback verified (Close {df['Close'].iloc[-1]} < Session TWAP {vwap.iloc[-1]:.1f})")
 
-    # Verify RiskManager trailing stages on 5.0 pt initial risk
+    # Verify RiskManager trailing stages on 5.0 pt initial risk (Breakeven @ +2.5 -> +0.5 lock)
     rm = RiskManager()
     pos = {"signal": "BUY", "entry_price": 150.0, "stop_loss": 145.0, "initial_sl": 145.0, "highest_price": 150.0}
-    updated, sl_be = rm.check_trailing_stop(pos, 152.2)
-    assert updated and sl_be == 150.0, f"Expected breakeven 150.0, got {sl_be}"
+    updated_early, _ = rm.check_trailing_stop(pos, 152.2)
+    assert not updated_early, "Should NOT prematurely choke at +2.2 pts"
+    updated, sl_be = rm.check_trailing_stop(pos, 152.6)
+    assert updated and sl_be == 150.5, f"Expected +0.5 tax-covering breakeven 150.5, got {sl_be}"
     updated, sl_15 = rm.check_trailing_stop(pos, 165.5)
     assert updated and sl_15 == 160.5, f"Expected +10.5 lock (160.5) at +15.5 gain, got {sl_15}"
-    print(f" [PASS] Trailing SL profit locks verified: +2.2 pts -> SL {sl_be} | +15.5 pts -> SL {sl_15}")
+    print(f" [PASS] Trailing SL profit locks verified: +2.6 pts -> SL {sl_be} | +15.5 pts -> SL {sl_15}")
 
 def test_agile_momentum_and_target():
     from strategies.nifty_options_strategy import NiftyOptionsStrategy
@@ -293,6 +295,85 @@ def test_telegram_notifier_formatting():
     assert "NSE Market Holiday" in holiday_report
     print(" [PASS] Telegram Notifier formatting, HTML escaping, zero-trade & holiday summaries verified!")
 
+def test_six_upgrades_end_to_end():
+    import tempfile
+    from run_bot import get_closed_candles_df, execute_live_broker_entry, execute_live_broker_exit
+    from strategies.nifty_options_strategy import NiftyOptionsStrategy
+    from learning.self_learning_engine import SelfLearningEngine
+    from execution.paper_engine import PaperExecutionEngine
+
+    # 1. Closed-candle filter: at 09:33 IST, 09:30 candle is still open and must be stripped
+    idx = pd.date_range("2026-12-17 09:20", periods=3, freq="5min", tz=settings.IST)
+    df_bars = pd.DataFrame({"Close": [25800.0, 25810.0, 25840.0]}, index=idx)
+    now_open = datetime(2026, 12, 17, 9, 33, 0, tzinfo=settings.IST)
+    closed_df = get_closed_candles_df(df_bars, now_ist=now_open, bar_minutes=5)
+    assert len(closed_df) == 2 and closed_df.index[-1].strftime("%H:%M") == "09:25"
+    now_closed = datetime(2026, 12, 17, 9, 35, 10, tzinfo=settings.IST)
+    assert len(get_closed_candles_df(df_bars, now_ist=now_closed, bar_minutes=5)) == 3
+
+    # 2. Price-adaptive SL cap (5.0 on cheap option vs 6.0 on >= Rs. 120 option)
+    class CheapBroker:
+        def get_live_option_ltp(self, strike, opt_type): return 75.0
+    class ExpBroker:
+        def get_live_option_ltp(self, strike, opt_type): return 165.0
+    dates = pd.date_range("2026-12-07 09:15", periods=65, freq="5min")
+    closes = [25740.0 + ((i % 4) - 1.5) * 4 for i in range(55)] + [
+        25738.0, 25736.0, 25740.0, 25742.0, 25745.0, 25743.0, 25747.0, 25750.0, 25753.0, 25758.0
+    ]
+    highs = [c + 25 for c in closes[:55]] + [c + 3 for c in closes[55:]]
+    lows = [c - 25 for c in closes[:55]] + [c - 3 for c in closes[55:]]
+    df_sig = pd.DataFrame({
+        "Open": [c - 2 for c in closes], "High": highs,
+        "Low": lows, "Close": closes, "Volume": [0] * 65
+    }, index=dates)
+    s_cheap = NiftyOptionsStrategy(broker=CheapBroker()).generate_option_signal(df_sig)
+    s_exp = NiftyOptionsStrategy(broker=ExpBroker()).generate_option_signal(df_sig)
+    assert s_cheap["option_risk_per_share"] == 5.0
+    assert s_exp["option_risk_per_share"] == 6.0
+
+    # 3. Proxy_Volume filters out dead 0-volume candle on proxy-enabled series
+    df_proxy = df_sig.copy()
+    df_proxy["Proxy_Volume"] = [50000] * 64 + [0]
+    assert ConfluenceStrategy().analyze_signal(df_proxy) is None
+
+    # 4. SelfLearningEngine genuinely adapts without hardcoded overwrite
+    with tempfile.TemporaryDirectory() as tmpdir:
+        sle = SelfLearningEngine(adaptive_file=Path(tmpdir) / "weights.json")
+        hist = [{"entry_time": "17-Dec-2026 09:40:00", "entry_price": 150.0, "highest_price": 151.0, "pnl": -125.0}]
+        new_p, _, _ = sle.auto_optimize_parameters(
+            {"total_trades": 1, "win_rate": 0.0},
+            {"regime": "CHOPPY_SIDEWAYS", "adx": 16.0},
+            trade_history=hist,
+            session_date="17-Dec-2026"
+        )
+        assert new_p["adx_min_threshold"] > 17.0 and new_p["cooldown_minutes"] >= 12
+
+        # 5. PaperExecutionEngine realistic tax estimate
+        pe = PaperExecutionEngine(initial_capital=100000.0, journal_dir=tmpdir)
+        pe.execute_order("NIFTY 25900 CE", "BUY", 100.0, 25, 95.0, 115.0, "test", 15.0)
+        pe.update_and_check_exits("NIFTY 25900 CE", 116.0, 100.0, 115.0)
+        stats = pe.get_summary_stats()
+        assert stats["total_pnl"] == 375.0 and stats["est_taxes"] == 10.0 and stats["net_after_taxes"] == 365.0
+
+    # 6. Live F&O safety: PAPER mode skips broker calls; LIVE mode places nse_fo order
+    class FakeClient:
+        def __init__(self): self.orders = []
+        def option_chain(self, exchange="nse_fo", underlying="NIFTY"):
+            return {"call": [{"inst": {"symbol": "NIFTY26D2225900CE", "strkPrc": "25900", "exp": "2099-12-31"}, "quote": {"ltp": "120.0", "vol": "5000"}, "oi": {"cur": "10000"}}], "put": []}
+        def place_order(self, **kwargs):
+            self.orders.append(kwargs)
+            return {"stat": "Ok", "nOrdNo": "2612170001"}
+    kb = KotakNeoBroker()
+    kb.client = FakeClient()
+    kb.is_authenticated = True
+    assert execute_live_broker_entry(kb, 25900, "CE", 25, trading_mode="PAPER") == {"skipped": True}
+    assert len(kb.client.orders) == 0
+    res_live = execute_live_broker_entry(kb, 25900, "CE", 25, trading_mode="LIVE")
+    assert res_live["trading_symbol"] == "NIFTY26D2225900CE" and kb.client.orders[0]["exchange_segment"] == "nse_fo"
+    assert execute_live_broker_exit(kb, {"broker_symbol": "NIFTY26D2225900CE", "quantity": 25}, trading_mode="LIVE") is True
+    assert kb.client.orders[1]["transaction_type"] == "S"
+    print(" [PASS] All 6 upgrades (Closed Candle, Adaptive SL, Tax Stats, Proxy Vol, AI Adapt, Live F&O) verified!")
+
 if __name__ == "__main__":
     test_opening_filter()
     test_htf_trend_filter()
@@ -303,5 +384,6 @@ if __name__ == "__main__":
     test_ci_handoff_and_state_recovery()
     test_bulletproof_live_ltp_and_holiday_guard()
     test_telegram_notifier_formatting()
+    test_six_upgrades_end_to_end()
     test_kotak_ltp_live()
     print("\nALL VERIFICATION TESTS COMPLETED SUCCESSFULLY!")

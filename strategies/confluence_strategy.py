@@ -63,11 +63,18 @@ class ConfluenceStrategy:
         df['MACD_Signal'] = macd_df['MACD_Signal']
         df['MACD_Hist'] = macd_df['MACD_Hist']
         
-        # 8. Volume Moving Average (20-period VMA for Institutional Surge Filter)
-        if 'Volume' in df.columns:
-            df['Volume_MA'] = df['Volume'].rolling(window=20, min_periods=3).mean().fillna(df['Volume'])
+        # 8. Volume Moving Average (uses direct Volume or Proxy_Volume from NIFTYBEES.NS)
+        if 'Volume' in df.columns and df['Volume'].sum() > 0:
+            df['Effective_Volume'] = df['Volume']
+            df['Volume_Source'] = 'DIRECT'
+        elif 'Proxy_Volume' in df.columns and df['Proxy_Volume'].sum() > 0:
+            df['Effective_Volume'] = df['Proxy_Volume']
+            df['Volume_Source'] = 'PROXY'
         else:
-            df['Volume_MA'] = 1.0
+            df['Effective_Volume'] = 0.0
+            df['Volume_Source'] = 'NONE'
+
+        df['Volume_MA'] = df['Effective_Volume'].rolling(window=20, min_periods=3).mean().fillna(df['Effective_Volume'])
         
         return df
 
@@ -159,17 +166,24 @@ class ConfluenceStrategy:
         # Check Higher Timeframe (15m) Trend Alignment
         htf_trend = self.get_higher_timeframe_trend(df) if getattr(self.config, "USE_HTF_TREND_FILTER", True) else "NEUTRAL"
 
-        # Check Institutional Volume Confirmation
+        # Check Institutional Volume Confirmation (supports Direct Volume or NIFTYBEES Proxy_Volume)
         use_volume_filter = getattr(self.config, "USE_VOLUME_FILTER", True)
         vol_multiplier = getattr(self.config, "VOLUME_SPIKE_MULTIPLIER", 1.15)
-        curr_vol = float(curr.get('Volume', 0))
+        vol_source = str(curr.get('Volume_Source', 'NONE'))
+        curr_vol = float(curr.get('Effective_Volume', 0))
         vol_ma = float(curr.get('Volume_MA', 1))
-        prev_vol = float(prev.get('Volume', 0))
+        prev_vol = float(prev.get('Effective_Volume', 0))
 
         has_healthy_volume = True
         if use_volume_filter and vol_ma > 0 and curr_vol > 0:
-            # Volume must be at least 1.15x of 20-period VMA OR expanding over previous candle
-            has_healthy_volume = (curr_vol >= (vol_multiplier * vol_ma)) or (curr_vol >= prev_vol * 1.05)
+            if vol_source == 'PROXY':
+                # ETF proxy filters out dead/illiquid lunch chop (<0.50x MA) without blocking steady index rallies
+                has_healthy_volume = (curr_vol >= (0.50 * vol_ma)) or (curr_vol >= prev_vol * 0.90)
+            else:
+                has_healthy_volume = (curr_vol >= (vol_multiplier * vol_ma)) or (curr_vol >= prev_vol * 1.05)
+        elif use_volume_filter and vol_source == 'PROXY' and curr_vol == 0 and vol_ma > 0:
+            # Explicit zero volume on a live proxy-enabled feed indicates illiquid/halted bar
+            has_healthy_volume = False
 
         # Check Key Level / Opening Range Breakout (ORB & Day High/Low)
         use_orb = getattr(self.config, "USE_ORB_BREAKOUT", True)

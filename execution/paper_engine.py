@@ -219,6 +219,8 @@ class PaperExecutionEngine:
         losses = [t for t in self.trade_history if t["pnl"] <= 0]
         total_pnl = sum(t["pnl"] for t in self.trade_history)
         win_rate = (len(wins) / len(self.trade_history)) * 100
+        # Kotak Youth Plan: Rs. 0 brokerage, ~Rs. 10 avg statutory STT/exchange taxes per 1-lot round trip
+        est_taxes = round(len(self.trade_history) * 10.0, 2)
 
         return {
             "total_trades": len(self.trade_history),
@@ -226,6 +228,8 @@ class PaperExecutionEngine:
             "losses": len(losses),
             "win_rate": round(win_rate, 2),
             "total_pnl": round(total_pnl, 2),
+            "est_taxes": est_taxes,
+            "net_after_taxes": round(total_pnl - est_taxes, 2),
             "balance": round(self.balance, 2)
         }
 
@@ -235,7 +239,9 @@ class PaperExecutionEngine:
         table = [
             ["Initial Capital", f"Rs. {self.initial_capital:,.2f}"],
             ["Current Balance", f"Rs. {stats['balance']:,.2f}"],
-            ["Net Realized PnL", f"Rs. {stats['total_pnl']:,.2f}"],
+            ["Gross Realized PnL", f"Rs. {stats['total_pnl']:,.2f}"],
+            ["Est. Govt Taxes (Rs.0 Brok)", f"-Rs. {stats.get('est_taxes', 0.0):,.2f}"],
+            ["Est. Net After Taxes", f"Rs. {stats.get('net_after_taxes', stats['total_pnl']):,.2f}"],
             ["Total Closed Trades", stats["total_trades"]],
             ["Winning Trades", stats["wins"]],
             ["Losing Trades", stats["losses"]],

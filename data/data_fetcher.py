@@ -55,6 +55,34 @@ class MarketDataFetcher:
                 # Standardize column names
                 df = df[['Open', 'High', 'Low', 'Close', 'Volume']].copy()
                 df.dropna(inplace=True)
+
+                # Spot Index (^NSEI) returns Volume=0 on Yahoo Finance; enrich Proxy_Volume from NIFTYBEES.NS
+                if ticker == "^NSEI" and df['Volume'].sum() == 0 and isinstance(df.index, pd.DatetimeIndex):
+                    try:
+                        bees_df = yf.download(
+                            tickers="NIFTYBEES.NS",
+                            period=period,
+                            interval=interval,
+                            progress=False,
+                            auto_adjust=True
+                        )
+                        if bees_df is not None and not bees_df.empty:
+                            if isinstance(bees_df.columns, pd.MultiIndex):
+                                bees_df.columns = bees_df.columns.get_level_values(0)
+                            if 'Volume' in bees_df.columns:
+                                b_vol = bees_df['Volume'].copy()
+                                if getattr(b_vol.index, "tz", None) is not None and getattr(df.index, "tz", None) is None:
+                                    b_vol.index = b_vol.index.tz_localize(None)
+                                elif getattr(b_vol.index, "tz", None) is None and getattr(df.index, "tz", None) is not None:
+                                    b_vol.index = b_vol.index.tz_localize(df.index.tz)
+                                elif getattr(b_vol.index, "tz", None) is not None and b_vol.index.tz != df.index.tz:
+                                    b_vol.index = b_vol.index.tz_convert(df.index.tz)
+                                df['Proxy_Volume'] = b_vol.reindex(
+                                    df.index, method='nearest', tolerance=pd.Timedelta('5min')
+                                ).fillna(0)
+                    except Exception:
+                        pass
+
                 return df
 
             except Exception as e:

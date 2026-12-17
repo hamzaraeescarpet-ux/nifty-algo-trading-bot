@@ -222,9 +222,9 @@ class RiskManager:
             elif gain >= 6.0:
                 candidate = round(entry_price + max(3.0, 0.5 * initial_risk), 1)
                 new_sl = max(new_sl, candidate)
-            # Stage 1: Zero-Tolerance Breakeven Shield (Gain >= +2.0 pts) -> Move SL to Buy Price (Cost-to-Cost, 0 Risk!)
-            elif gain >= min(2.0, 0.4 * initial_risk):
-                candidate = round(entry_price, 1)
+            # Stage 1: Smart Breakeven Shield (Gain >= +2.5 pts) -> Move SL to Entry + 0.5 (covers govt taxes on Rs 0 brok!)
+            elif gain >= min(2.5, 0.5 * initial_risk):
+                candidate = round(entry_price + 0.5, 1)
                 new_sl = max(new_sl, candidate)
 
             if new_sl > curr_sl:
@@ -251,8 +251,8 @@ class RiskManager:
             elif gain >= 6.0:
                 candidate = round(entry_price - max(3.0, 0.5 * initial_risk), 1)
                 new_sl = min(new_sl, candidate)
-            elif gain >= min(2.0, 0.4 * initial_risk):
-                candidate = round(entry_price, 1)
+            elif gain >= min(2.5, 0.5 * initial_risk):
+                candidate = round(entry_price - 0.5, 1)
                 new_sl = min(new_sl, candidate)
 
             if new_sl < curr_sl:

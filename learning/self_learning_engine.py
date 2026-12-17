@@ -250,11 +250,11 @@ class SelfLearningEngine:
                     f"lekin premature Breakeven SL ki wajah se 5m normal pullback me cost-to-cost (Rs 0) par cut ho gaye. Saath hi turant duplicate re-entry trigger hui."
                 )
                 actions.append(
-                    "Breakeven trigger ko 0.8R (~14 pts) tak badhaya taaki option ko saans lene ka room mile | "
-                    "15-minute strict Anti-Whipsaw Cooldown enable kiya taaki exit ke turant baad duplicate trade na lage."
+                    "Breakeven trigger ko 0.8R tak badhaya taaki option ko saans lene ka room mile | "
+                    "12-minute Anti-Whipsaw Cooldown enable kiya taaki exit ke turant baad duplicate trade na lage."
                 )
                 current_params["breakeven_r_ratio"] = 0.8
-                current_params["cooldown_minutes"] = 15
+                current_params["cooldown_minutes"] = 12
 
             elif big_rally_trades:
                 gains_str = ", ".join([f"+{g:.1f} pts" for _, g in big_rally_trades])
@@ -267,21 +267,37 @@ class SelfLearningEngine:
 
             elif loss_trades:
                 patterns.append("False Breakout Trap: Price ne entry ke baad momentum lose kiya aur stop loss hit hua.")
-                actions.append("Trend confirmation filter (ADX threshold) aur SuperTrend confluence ko aur strict kiya gaya.")
+                actions.append("Trend confirmation filter (ADX threshold) aur cooldown ko thoda strict kiya gaya.")
 
-        # 2. Market Regime Tuning (Agile Momentum Calibration - Situation-driven trade count)
-        if regime == "CHOPPY_SIDEWAYS":
-            current_params["adx_min_threshold"] = 17.0
-            current_params["risk_reward_ratio"] = 3.0
-            current_params["max_daily_trades"] = 0
+        # 2. Genuine Adaptive Regime Tuning (preserves session learnings instead of overwriting!)
+        curr_adx = float(current_params.get("adx_min_threshold", 17.0))
+        curr_cd = int(current_params.get("cooldown_minutes", 7))
+        today_net = sum(float(t.get("pnl", 0.0)) for t in today_trades)
+
+        if regime == "CHOPPY_SIDEWAYS" and today_trades and today_net < 0:
+            # Tighten filters after a losing choppy day (bounded inside [17.0, 21.0] & [7, 15])
+            current_params["adx_min_threshold"] = min(21.0, round(max(17.0, curr_adx) + 1.0, 1))
+            current_params["cooldown_minutes"] = min(15, max(curr_cd, 12))
+            actions.append(
+                f"Choppy loss shield: ADX adapted to {current_params['adx_min_threshold']}+ & Cooldown {current_params['cooldown_minutes']}m"
+            )
+        elif "TRENDING" in regime and today_net > 0:
+            # Relax back toward agile defaults on winning trending days
+            current_params["adx_min_threshold"] = max(17.0, round(curr_adx - 1.0, 1))
             current_params["cooldown_minutes"] = 7
-            actions.append("Target 1:3.0 (+15 pts) aur Agile ADX 17+ filter active | Dynamic Situation-Driven trade count (0 = unlimited when safe)")
+            current_params["breakeven_r_ratio"] = 0.6
+            actions.append(
+                f"Trending momentum unlock: ADX {current_params['adx_min_threshold']}+ & Cooldown 7m | Target 1:3.0 (+15 pts)"
+            )
         else:
-            current_params["adx_min_threshold"] = 17.0
-            current_params["risk_reward_ratio"] = 3.0
-            current_params["max_daily_trades"] = 0
-            current_params["cooldown_minutes"] = 7
-            actions.append("Target 1:3.0 (+15 pts) Risk-Reward | Dynamic Situation-Driven trade count active")
+            current_params["adx_min_threshold"] = max(17.0, min(21.0, curr_adx))
+            current_params["cooldown_minutes"] = max(7, min(15, curr_cd))
+            actions.append(
+                f"Balanced Adaptive Settings kept (ADX {current_params['adx_min_threshold']}+, Cooldown {current_params['cooldown_minutes']}m) | Situation-Driven trades active"
+            )
+
+        current_params["risk_reward_ratio"] = 3.0
+        current_params["max_daily_trades"] = 0
 
         pattern_summary = " | ".join(patterns)
         action_summary = " | ".join(actions)
