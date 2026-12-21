@@ -1,6 +1,6 @@
 {
     "version": "1.0",
-    "last_updated": "18-Dec-2026 15:10:04 IST",
+    "last_updated": "21-Dec-2026 15:10:16 IST",
     "market_regime": "CHOPPY_SIDEWAYS",
     "parameters": {
         "supertrend_period": 10,
@@ -19,15 +19,15 @@
         "cooldown_minutes": 7
     },
     "latest_trade_analysis": {
-        "total_trades": 82,
-        "wins": 31,
-        "losses": 51,
+        "total_trades": 86,
+        "wins": 33,
+        "losses": 53,
         "breakeven_saves": 23,
-        "win_rate": 37.8,
-        "false_breakouts": 16,
-        "false_breakout_rate": 31.37,
+        "win_rate": 38.37,
+        "false_breakouts": 18,
+        "false_breakout_rate": 33.96,
         "premature_reversals": 2,
-        "premature_reversal_rate": 3.92
+        "premature_reversal_rate": 3.77
     },
     "learning_logs": [
         {
@@ -678,6 +678,31 @@
             "total_trades": 82,
             "win_rate": 37.8,
             "pattern_identified": "Strong Trend Expansion: Option ne solid rally banayi (+20.0 pts gain). Capital safe raha, par badi rally me profit lock hona zaroori hai.",
+            "action_taken": "Multi-Stage Profit Locking active: +1.1R par +0.5R profit lock aur +1.5R par +1.0R profit lock enforce kiya gaya. | Balanced Adaptive Settings kept (ADX 17.0+, Cooldown 7m) | Situation-Driven trades active",
+            "parameters": {
+                "supertrend_period": 10,
+                "supertrend_multiplier": 3.0,
+                "ema_fast": 20,
+                "ema_slow": 50,
+                "rsi_buy_min": 48.0,
+                "rsi_buy_max": 75.0,
+                "rsi_sell_min": 25.0,
+                "rsi_sell_max": 52.0,
+                "adx_min_threshold": 17.0,
+                "breakeven_r_ratio": 0.6,
+                "risk_reward_ratio": 3.0,
+                "atr_sl_multiplier": 1.4,
+                "max_daily_trades": 0,
+                "cooldown_minutes": 7
+            }
+        },
+        {
+            "date": "21-Dec-2026",
+            "time": "15:10:16",
+            "regime": "CHOPPY_SIDEWAYS",
+            "total_trades": 86,
+            "win_rate": 38.37,
+            "pattern_identified": "Strong Trend Expansion: Option ne solid rally banayi (+15.6 pts gain). Capital safe raha, par badi rally me profit lock hona zaroori hai.",
             "action_taken": "Multi-Stage Profit Locking active: +1.1R par +0.5R profit lock aur +1.5R par +1.0R profit lock enforce kiya gaya. | Balanced Adaptive Settings kept (ADX 17.0+, Cooldown 7m) | Situation-Driven trades active",
             "parameters": {
                 "supertrend_period": 10,
