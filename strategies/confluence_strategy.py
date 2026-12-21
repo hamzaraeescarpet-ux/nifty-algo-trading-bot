@@ -150,6 +150,12 @@ class ConfluenceStrategy:
         if pd.isna(atr) or atr <= 0:
             return None
 
+        # Top/Bottom Overextension Guard: avoid chasing moves already stretched > 2.8x ATR from EMA 20
+        max_ema_dist_atr = float(getattr(self.config, "MAX_EMA_DIST_ATR", 2.8))
+        ema_fast_val = float(curr['EMA_FAST'])
+        if max_ema_dist_atr > 0 and abs(close - ema_fast_val) > (max_ema_dist_atr * atr):
+            return None
+
         # Micro 3-bar swing high/low & MACD expansion check (Agile Momentum Bypass for swing markets)
         h3 = float(df['High'].iloc[-4:-1].max()) if len(df) >= 4 else float(prev['High'])
         l3 = float(df['Low'].iloc[-4:-1].min()) if len(df) >= 4 else float(prev['Low'])

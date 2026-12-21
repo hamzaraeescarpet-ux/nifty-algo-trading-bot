@@ -54,6 +54,7 @@ MACD_SLOW = 26
 MACD_SIGNAL = 9
 ATR_PERIOD = 14
 ATR_SL_MULTIPLIER = float(_adaptive.get("atr_sl_multiplier", 1.4))  # Tight, optimal volatility Stop Loss
+MAX_EMA_DIST_ATR = float(os.getenv("MAX_EMA_DIST_ATR", 2.8))  # Overextension Guard: blocks chasing tops/bottoms > 2.8x ATR from EMA 20
 
 # --- TIMEZONE & INTRADAY TIMINGS (IST) ---
 from datetime import timezone, timedelta, datetime

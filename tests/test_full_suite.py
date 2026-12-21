@@ -372,7 +372,13 @@ def test_six_upgrades_end_to_end():
     assert res_live["trading_symbol"] == "NIFTY26D2225900CE" and kb.client.orders[0]["exchange_segment"] == "nse_fo"
     assert execute_live_broker_exit(kb, {"broker_symbol": "NIFTY26D2225900CE", "quantity": 25}, trading_mode="LIVE") is True
     assert kb.client.orders[1]["transaction_type"] == "S"
-    print(" [PASS] All 6 upgrades (Closed Candle, Adaptive SL, Tax Stats, Proxy Vol, AI Adapt, Live F&O) verified!")
+
+    # 7. Top/Bottom Overextension Guard (> 2.8x ATR from EMA 20 must be blocked)
+    df_ext = df_sig.copy()
+    df_ext.iloc[-1, df_ext.columns.get_loc("Close")] = df_ext["Close"].iloc[-2] + 150.0
+    df_ext.iloc[-1, df_ext.columns.get_loc("High")] = df_ext["Close"].iloc[-1] + 5.0
+    assert ConfluenceStrategy().analyze_signal(df_ext) is None, "Overextended top (>2.8x ATR) should be blocked"
+    print(" [PASS] All 6 upgrades + 2.8x ATR Top/Bottom Overextension Guard verified!")
 
 if __name__ == "__main__":
     test_opening_filter()
