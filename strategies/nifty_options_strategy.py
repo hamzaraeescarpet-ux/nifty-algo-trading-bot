@@ -79,14 +79,14 @@ class NiftyOptionsStrategy:
         # Calculate Option Stop-Loss & Target using Delta (0.5 for ATM)
         index_risk = abs(spot_price - index_sl)
         raw_option_risk = round(index_risk * self.config.OPTION_DELTA, 1)
-        # Adaptive Risk Cap: 5.0 pts on options < Rs. 120; 6.0 pts breathing room on high-premium options (>= Rs. 120)
-        base_sl_cap = getattr(self.config, "OPTION_MAX_SL_POINTS", 5.0)
-        high_prem_sl_cap = getattr(self.config, "OPTION_HIGH_PREMIUM_SL_POINTS", 6.0)
+        # Tight Initial Risk Cap: 3.0 pts at entry (Rs. 75 max risk/lot) until trailing SL moves above buy price
+        base_sl_cap = getattr(self.config, "OPTION_MAX_SL_POINTS", 3.0)
+        high_prem_sl_cap = getattr(self.config, "OPTION_HIGH_PREMIUM_SL_POINTS", 3.0)
         max_allowed_sl_points = high_prem_sl_cap if option_entry_price >= 120.0 else base_sl_cap
         option_risk = min(raw_option_risk, max_allowed_sl_points)
-        option_risk = max(3.0, option_risk)
+        option_risk = max(2.5, option_risk)
 
-        option_sl = round(max(5.0, option_entry_price - option_risk), 1)
+        option_sl = round(max(2.0, option_entry_price - option_risk), 1)
         # Ensure target is at least +15.0 pts (1:3 R:R on 5-pt SL) so winning runners aren't clipped early
         min_target_pts = getattr(self.config, "OPTION_MIN_TARGET_POINTS", 15.0)
         option_target = round(option_entry_price + max(min_target_pts, option_risk * self.config.RISK_REWARD_RATIO), 1)

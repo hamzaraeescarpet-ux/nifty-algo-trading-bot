@@ -126,16 +126,18 @@ def test_twap_fallback_and_trailing_sl():
     assert float(vwap.iloc[-1]) > float(df["Close"].iloc[-1]), "TWAP fallback should track session mean, not single bar"
     print(f" [PASS] Zero-volume Index VWAP/TWAP fallback verified (Close {df['Close'].iloc[-1]} < Session TWAP {vwap.iloc[-1]:.1f})")
 
-    # Verify RiskManager trailing stages on 5.0 pt initial risk (Breakeven @ +2.5 -> +0.5 lock)
+    # Verify RiskManager trailing stages on 3.0 pt initial risk (Breakeven @ +2.5 -> +0.5, then 5.0-pt trail above buy price)
     rm = RiskManager()
-    pos = {"signal": "BUY", "entry_price": 150.0, "stop_loss": 145.0, "initial_sl": 145.0, "highest_price": 150.0}
+    pos = {"signal": "BUY", "entry_price": 150.0, "stop_loss": 147.0, "initial_sl": 147.0, "highest_price": 150.0}
     updated_early, _ = rm.check_trailing_stop(pos, 152.2)
     assert not updated_early, "Should NOT prematurely choke at +2.2 pts"
     updated, sl_be = rm.check_trailing_stop(pos, 152.6)
-    assert updated and sl_be == 150.5, f"Expected +0.5 tax-covering breakeven 150.5, got {sl_be}"
+    assert updated and sl_be == 150.5, f"Expected +0.5 above-buy SL 150.5, got {sl_be}"
+    updated, sl_7 = rm.check_trailing_stop(pos, 157.0)
+    assert updated and sl_7 == 152.0, f"Expected 5.0-pt trail 152.0 at 157.0 (+7), got {sl_7}"
     updated, sl_15 = rm.check_trailing_stop(pos, 165.5)
-    assert updated and sl_15 == 160.5, f"Expected +10.5 lock (160.5) at +15.5 gain, got {sl_15}"
-    print(f" [PASS] Trailing SL profit locks verified: +2.6 pts -> SL {sl_be} | +15.5 pts -> SL {sl_15}")
+    assert updated and sl_15 == 160.5, f"Expected 5.0-pt trail 160.5 at +15.5 gain, got {sl_15}"
+    print(f" [PASS] Trailing SL profit locks verified: +2.6 pts -> SL {sl_be} | +7.0 pts -> SL {sl_7} | +15.5 pts -> SL {sl_15}")
 
 def test_agile_momentum_and_target():
     from strategies.nifty_options_strategy import NiftyOptionsStrategy
@@ -328,8 +330,8 @@ def test_six_upgrades_end_to_end():
     }, index=dates)
     s_cheap = NiftyOptionsStrategy(broker=CheapBroker()).generate_option_signal(df_sig)
     s_exp = NiftyOptionsStrategy(broker=ExpBroker()).generate_option_signal(df_sig)
-    assert s_cheap["option_risk_per_share"] == 5.0
-    assert s_exp["option_risk_per_share"] == 6.0
+    assert s_cheap["option_risk_per_share"] == 3.0
+    assert s_exp["option_risk_per_share"] == 3.0
 
     # 3. Proxy_Volume filters out dead 0-volume candle on proxy-enabled series
     df_proxy = df_sig.copy()

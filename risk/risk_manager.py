@@ -206,24 +206,13 @@ class RiskManager:
             gain = peak_price - entry_price
             new_sl = curr_sl
 
-            # Stage 5: Dynamic Runner (+20+ pts or +2.5R) -> Tight trail behind peak (locks +16 pts min!)
-            if gain >= max(20.0, 2.5 * initial_risk):
-                candidate = round(peak_price - max(4.0, 0.20 * gain), 1)
+            # Stage 2 (SL above buy price -> 5.0-pt trailing cushion behind peak; tightens to 4.0 pts past +20 pts)
+            if gain >= 5.5:
+                trail_gap = 4.0 if gain >= 20.0 else 5.0
+                candidate = round(max(entry_price + 0.5, peak_price - trail_gap), 1)
                 new_sl = max(new_sl, candidate)
-            # Stage 4: Deep Profit Lock (+15 pts) -> Lock in +10.5 pts minimum guaranteed profit
-            elif gain >= 15.0:
-                candidate = round(entry_price + max(10.5, 1.5 * initial_risk), 1)
-                new_sl = max(new_sl, candidate)
-            # Stage 3: Mid Profit Lock (+10 pts) -> Lock in +6.0 pts minimum guaranteed profit
-            elif gain >= 10.0:
-                candidate = round(entry_price + max(6.0, 1.0 * initial_risk), 1)
-                new_sl = max(new_sl, candidate)
-            # Stage 2: Early Profit Lock (+6 pts) -> Lock in +3.0 pts guaranteed profit
-            elif gain >= 6.0:
-                candidate = round(entry_price + max(3.0, 0.5 * initial_risk), 1)
-                new_sl = max(new_sl, candidate)
-            # Stage 1: Smart Breakeven Shield (Gain >= +2.5 pts) -> Move SL to Entry + 0.5 (covers govt taxes on Rs 0 brok!)
-            elif gain >= min(2.5, 0.5 * initial_risk):
+            # Stage 1: Move SL above buy price (+0.5 pt tax shield) once gain reaches +2.5 pts
+            elif gain >= 2.5:
                 candidate = round(entry_price + 0.5, 1)
                 new_sl = max(new_sl, candidate)
 
@@ -239,19 +228,11 @@ class RiskManager:
             gain = entry_price - lowest_seen
             new_sl = curr_sl
 
-            if gain >= max(20.0, 2.5 * initial_risk):
-                candidate = round(lowest_seen + max(4.0, 0.20 * gain), 1)
+            if gain >= 5.5:
+                trail_gap = 4.0 if gain >= 20.0 else 5.0
+                candidate = round(min(entry_price - 0.5, lowest_seen + trail_gap), 1)
                 new_sl = min(new_sl, candidate)
-            elif gain >= 15.0:
-                candidate = round(entry_price - max(10.5, 1.5 * initial_risk), 1)
-                new_sl = min(new_sl, candidate)
-            elif gain >= 10.0:
-                candidate = round(entry_price - max(6.0, 1.0 * initial_risk), 1)
-                new_sl = min(new_sl, candidate)
-            elif gain >= 6.0:
-                candidate = round(entry_price - max(3.0, 0.5 * initial_risk), 1)
-                new_sl = min(new_sl, candidate)
-            elif gain >= min(2.5, 0.5 * initial_risk):
+            elif gain >= 2.5:
                 candidate = round(entry_price - 0.5, 1)
                 new_sl = min(new_sl, candidate)
 

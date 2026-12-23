@@ -84,8 +84,8 @@ INDEX_SYMBOL = "^NSEI"            # Nifty 50 Spot Index
 OPTION_LOT_SIZE = 25              # Standard Nifty 50 Lot Size
 ATM_STRIKE_STEP = 50              # Nifty strikes are every 50 points (e.g. 25000, 25050)
 OPTION_DELTA = 0.5                # Delta for ATM options
-OPTION_MAX_SL_POINTS = float(os.getenv("OPTION_MAX_SL_POINTS", 5.0))  # 5.0 pts initial SL for options < Rs. 120 (max Rs. 125 risk/lot)
-OPTION_HIGH_PREMIUM_SL_POINTS = float(os.getenv("OPTION_HIGH_PREMIUM_SL_POINTS", 6.0))  # 6.0 pts breathing room for options >= Rs. 120 (max Rs. 150 risk/lot)
+OPTION_MAX_SL_POINTS = float(os.getenv("OPTION_MAX_SL_POINTS", 3.0))  # Tight 3.0 pts initial SL (max Rs. 75 risk/lot before breakeven)
+OPTION_HIGH_PREMIUM_SL_POINTS = float(os.getenv("OPTION_HIGH_PREMIUM_SL_POINTS", 3.0))  # Strict 3.0 pts initial SL across all premiums until trade moves above buy price
 OPTION_MIN_TARGET_POINTS = float(os.getenv("OPTION_MIN_TARGET_POINTS", 15.0))  # Min +15.0 pts target (+Rs. 375/lot) so runners aren't clipped at +8 pts
 MAX_OPTION_LOTS = int(os.getenv("MAX_OPTION_LOTS", 1))                # Strict 1 lot (25 qty) cap to prevent oversized losses
 
