@@ -1,6 +1,6 @@
 {
     "version": "1.0",
-    "last_updated": "23-Dec-2026 15:10:22 IST",
+    "last_updated": "24-Dec-2026 15:10:15 IST",
     "market_regime": "CHOPPY_SIDEWAYS",
     "parameters": {
         "supertrend_period": 10,
@@ -19,11 +19,11 @@
         "cooldown_minutes": 7
     },
     "latest_trade_analysis": {
-        "total_trades": 95,
-        "wins": 39,
+        "total_trades": 96,
+        "wins": 40,
         "losses": 56,
         "breakeven_saves": 23,
-        "win_rate": 41.05,
+        "win_rate": 41.67,
         "false_breakouts": 20,
         "false_breakout_rate": 35.71,
         "premature_reversals": 2,
@@ -754,6 +754,31 @@
             "win_rate": 41.05,
             "pattern_identified": "Strong Trend Expansion: Option ne solid rally banayi (+18.7 pts gain). Capital safe raha, par badi rally me profit lock hona zaroori hai.",
             "action_taken": "Multi-Stage Profit Locking active: +1.1R par +0.5R profit lock aur +1.5R par +1.0R profit lock enforce kiya gaya. | Balanced Adaptive Settings kept (ADX 17.0+, Cooldown 7m) | Situation-Driven trades active",
+            "parameters": {
+                "supertrend_period": 10,
+                "supertrend_multiplier": 3.0,
+                "ema_fast": 20,
+                "ema_slow": 50,
+                "rsi_buy_min": 48.0,
+                "rsi_buy_max": 75.0,
+                "rsi_sell_min": 25.0,
+                "rsi_sell_max": 52.0,
+                "adx_min_threshold": 17.0,
+                "breakeven_r_ratio": 0.6,
+                "risk_reward_ratio": 3.0,
+                "atr_sl_multiplier": 1.4,
+                "max_daily_trades": 0,
+                "cooldown_minutes": 7
+            }
+        },
+        {
+            "date": "24-Dec-2026",
+            "time": "15:10:15",
+            "regime": "CHOPPY_SIDEWAYS",
+            "total_trades": 96,
+            "win_rate": 41.67,
+            "pattern_identified": "",
+            "action_taken": "Balanced Adaptive Settings kept (ADX 17.0+, Cooldown 7m) | Situation-Driven trades active",
             "parameters": {
                 "supertrend_period": 10,
                 "supertrend_multiplier": 3.0,
