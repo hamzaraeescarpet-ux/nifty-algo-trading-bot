@@ -290,12 +290,39 @@ def test_telegram_notifier_formatting():
     assert "102,207.50" in report
     assert "EMA 20&gt;50 &amp; ADX &gt; 20" in report
 
-    # Zero-trade & holiday formatting
+    # Zero-trade & holiday formatting (with explicit reason)
     zero_report = tn.format_eod_summary([], today_dt, 100000.0, 100000.0, "CHOPPY_SIDEWAYS")
     assert "No valid high-confluence setup today" in zero_report
-    holiday_report = tn.format_eod_summary([], today_dt, 100000.0, 100000.0, is_holiday=True)
-    assert "NSE Market Holiday" in holiday_report
-    print(" [PASS] Telegram Notifier formatting, HTML escaping, zero-trade & holiday summaries verified!")
+    holiday_report = tn.format_eod_summary([], today_dt, 100000.0, 100000.0, is_holiday=True, holiday_reason="Christmas")
+    assert "NSE Market Holiday" in holiday_report and "Reason:</b> Christmas" in holiday_report
+
+    # Official NSE Holiday Reason lookup & duplicate notification guard
+    import tempfile
+    from datetime import date as dt_date
+    from data.nse_holidays import get_nse_holiday_reason
+    from execution.paper_engine import PaperExecutionEngine
+    from run_bot import handle_holiday_exit
+
+    assert get_nse_holiday_reason(dt_date(2026, 12, 25), fetch_live=False) == "Christmas"
+    assert get_nse_holiday_reason(dt_date(2027, 1, 26), fetch_live=False) == "Republic Day"
+    assert get_nse_holiday_reason(dt_date(2026, 12, 24), fetch_live=False) is None
+
+    sent_msgs = []
+    class SpyNotifier:
+        def send_eod_summary(self, **kwargs):
+            sent_msgs.append(kwargs)
+            return True
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        pe1 = PaperExecutionEngine(initial_capital=100000.0, journal_dir=tmpdir)
+        handle_holiday_exit(pe1, SpyNotifier(), dt_date(2026, 12, 25), "Christmas")
+        assert len(sent_msgs) == 1 and sent_msgs[0]["holiday_reason"] == "Christmas"
+        # Simulate delayed backup schedule running later same holiday
+        pe2 = PaperExecutionEngine(initial_capital=100000.0, journal_dir=tmpdir)
+        handle_holiday_exit(pe2, SpyNotifier(), dt_date(2026, 12, 25), "Christmas")
+        assert len(sent_msgs) == 1, "Duplicate holiday Telegram must be suppressed"
+
+    print(" [PASS] Telegram Notifier formatting, NSE Holiday reasons, and duplicate-alert guard verified!")
 
 def test_six_upgrades_end_to_end():
     import tempfile

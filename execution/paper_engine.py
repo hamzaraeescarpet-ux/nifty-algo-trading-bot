@@ -18,6 +18,7 @@ class PaperExecutionEngine:
         self.balance = initial_capital
         self.open_positions: Dict[str, Dict[str, Any]] = {}
         self.trade_history: List[Dict[str, Any]] = []
+        self.last_holiday_notified: str = ""
         self.sheets_sync = sheets_sync
         
         # Setup logs directory
@@ -34,6 +35,7 @@ class PaperExecutionEngine:
                     data = json.load(f)
                     self.balance = data.get("balance", self.initial_capital)
                     self.trade_history = data.get("history", [])
+                    self.last_holiday_notified = str(data.get("last_holiday_notified", ""))
                     open_list = data.get("open_positions", [])
                     if isinstance(open_list, list):
                         self.open_positions = {
@@ -55,7 +57,8 @@ class PaperExecutionEngine:
             "balance": self.balance,
             "total_trades": len(self.trade_history),
             "history": self.trade_history,
-            "open_positions": list(self.open_positions.values())
+            "open_positions": list(self.open_positions.values()),
+            "last_holiday_notified": self.last_holiday_notified,
         }
         tmp_file = self.journal_file.with_suffix(".json.tmp")
         with open(tmp_file, "w", encoding="utf-8") as f:

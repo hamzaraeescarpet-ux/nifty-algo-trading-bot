@@ -42,6 +42,7 @@ sys.stderr = LoggerWriter(LOG_FILE, sys.stderr)
 
 from data.data_fetcher import MarketDataFetcher
 from data.google_sheets_sync import GoogleSheetsSync
+from data.nse_holidays import get_nse_holiday_reason, get_fallback_holiday_reason
 from strategies.nifty_options_strategy import NiftyOptionsStrategy
 from risk.risk_manager import RiskManager
 from execution.paper_engine import PaperExecutionEngine
@@ -220,6 +221,24 @@ def is_todays_market_candle_present(df, current_day) -> bool:
         return candle_date == current_day
     except Exception:
         return True
+
+def handle_holiday_exit(paper_broker, notifier, current_day, holiday_reason: str):
+    """Logs holiday reason, sends a single Telegram holiday alert per day, and saves state."""
+    day_key = current_day.strftime("%Y-%m-%d")
+    print(f"\n[Market Holiday] Today ({current_day.strftime('%d-%b-%Y')}) NSE is closed: {holiday_reason}. Exiting cleanly.")
+    if getattr(paper_broker, "last_holiday_notified", "") != day_key:
+        notifier.send_eod_summary(
+            trade_history=paper_broker.trade_history,
+            current_date=current_day,
+            balance=paper_broker.balance,
+            initial_capital=paper_broker.initial_capital,
+            is_holiday=True,
+            holiday_reason=holiday_reason,
+        )
+        paper_broker.last_holiday_notified = day_key
+        paper_broker.save_state()
+    else:
+        print(f"[Market Holiday] Telegram holiday alert already sent earlier today ({day_key}).")
 
 def is_market_open(now_ist: datetime = None) -> bool:
     """Checks if today is a weekday and current time is within Indian market hours (09:15 to 15:10 IST)."""
@@ -466,6 +485,12 @@ def main():
         print("[CI Standby Guard] Exiting cleanly in seconds so runner stays free for morning session.")
         return
 
+    # Official NSE Holiday check (exits immediately with exact holiday reason like 'Christmas')
+    holiday_reason = get_nse_holiday_reason(now_ist.date())
+    if holiday_reason:
+        handle_holiday_exit(paper_broker, notifier, now_ist.date(), holiday_reason)
+        return
+
     # Pre-market wait (e.g. 07:45 to 09:15 IST)
     if time_hm < settings.MARKET_OPEN_TIME:
         print(f"\n[Bot Engine] Standing by. Market opens at {settings.MARKET_OPEN_TIME} IST (Current: {time_hm} IST).")
@@ -639,14 +664,8 @@ def main():
                         if time_hm >= "09:45" and not paper_broker.open_positions:
                             stale_holiday_scans += 1
                             if stale_holiday_scans >= 5:
-                                print(f"\n[{now_str} IST] [Market Holiday] No intraday candles for {current_day} after 09:45 IST (NSE Holiday). Exiting cleanly.")
-                                notifier.send_eod_summary(
-                                    trade_history=paper_broker.trade_history,
-                                    current_date=current_day,
-                                    balance=paper_broker.balance,
-                                    initial_capital=paper_broker.initial_capital,
-                                    is_holiday=True,
-                                )
+                                reason_str = get_fallback_holiday_reason(current_day)
+                                handle_holiday_exit(paper_broker, notifier, current_day, reason_str)
                                 break
                         elif iteration % 10 == 1:
                             print(f"[{now_str} IST] Waiting for today's first live NSE candle...")

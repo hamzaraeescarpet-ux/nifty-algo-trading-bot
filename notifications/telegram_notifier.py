@@ -114,6 +114,7 @@ class TelegramNotifier:
         market_regime: str = "CHOPPY_SIDEWAYS",
         ai_note: str = "",
         is_holiday: bool = False,
+        holiday_reason: str = "",
     ) -> str:
         """Formats the compact End-of-Day Telegram report."""
         date_prefix = current_date.strftime("%d-%b-%Y")
@@ -132,9 +133,11 @@ class TelegramNotifier:
         regime_label = html.escape(str(market_regime or "UNKNOWN").replace("_", " "))
 
         if is_holiday:
+            reason_line = f"\n📌 <b>Reason:</b> {html.escape(str(holiday_reason).strip())}" if holiday_reason else ""
             return (
                 f"📅 <b>Nifty Algo Bot — {date_prefix}</b>\n"
-                f"🏖 <b>NSE Market Holiday</b> (No trading today)\n"
+                f"🏖 <b>NSE Market Holiday</b> (Aaj market band hai)"
+                f"{reason_line}\n"
                 f"🏦 <b>Total Balance:</b> Rs. {balance:,.2f} (Overall: Rs. {total_net:+,.2f})"
             )
 
@@ -180,6 +183,7 @@ class TelegramNotifier:
         market_regime: str = "CHOPPY_SIDEWAYS",
         ai_note: str = "",
         is_holiday: bool = False,
+        holiday_reason: str = "",
     ) -> bool:
         """Builds and sends the End-of-Day daily summary to Telegram."""
         msg = self.format_eod_summary(
@@ -190,5 +194,6 @@ class TelegramNotifier:
             market_regime=market_regime,
             ai_note=ai_note,
             is_holiday=is_holiday,
+            holiday_reason=holiday_reason,
         )
         return self.send_message(msg)
