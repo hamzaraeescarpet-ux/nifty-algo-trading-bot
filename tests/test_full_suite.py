@@ -49,9 +49,13 @@ def test_kotak_ltp_live():
     if b.connect():
         ltp_ce = b.get_live_option_ltp(25900, "CE")
         ltp_pe = b.get_live_option_ltp(25900, "PE")
-        print(f" [PASS] Kotak Neo Real Option Chain LTP -> 25900 CE: Rs. {ltp_ce} | 25900 PE: Rs. {ltp_pe}")
+        spot = b.get_live_nifty_spot()
+        oi_sent = b.get_nifty_oi_sentiment(spot) if spot else None
+        print(f" [PASS] Kotak Neo Real Option Chain LTP -> 25900 CE: Rs. {ltp_ce} | 25900 PE: Rs. {ltp_pe} | Spot: {spot} | OI: {oi_sent}")
         assert ltp_ce is not None and ltp_ce > 0
         assert ltp_pe is not None and ltp_pe > 0
+        assert spot is not None and spot > 1000
+        assert oi_sent is not None and "bias" in oi_sent
     else:
         print(" [SKIP] Kotak credentials not active or sandboxed")
 
@@ -138,7 +142,9 @@ def test_twap_fallback_and_trailing_sl():
     assert updated and sl_7 == 152.0, f"Expected 5.0-pt trail 152.0 at 157.0 (+7), got {sl_7}"
     updated, sl_15 = rm.check_trailing_stop(pos, 165.5)
     assert updated and sl_15 == 160.5, f"Expected 5.0-pt trail 160.5 at +15.5 gain, got {sl_15}"
-    print(f" [PASS] Trailing SL profit locks verified: +2.6 pts -> SL {sl_be} | +7.0 pts -> SL {sl_7} | +15.5 pts -> SL {sl_15}")
+    updated, sl_40 = rm.check_trailing_stop(pos, 190.0)
+    assert updated and sl_40 == 187.0, f"Expected 3.0-pt tight lock 187.0 at +40.0 gain, got {sl_40}"
+    print(f" [PASS] Trailing SL profit locks verified: +2.6 -> {sl_be} | +7.0 -> {sl_7} | +15.5 -> {sl_15} | +40.0 -> {sl_40}")
 
 def test_agile_momentum_and_target():
     from strategies.nifty_options_strategy import NiftyOptionsStrategy
@@ -159,7 +165,7 @@ def test_agile_momentum_and_target():
     assert sig is not None and sig["signal"] == "BUY", f"Expected BUY signal on Agile Momentum breakout, got {sig}"
     nos = NiftyOptionsStrategy()
     opt_sig = nos.generate_option_signal(df)
-    assert opt_sig is not None and (opt_sig["target"] - opt_sig["price"]) >= 15.0, f"Expected >= 15 pt target, got {opt_sig}"
+    assert opt_sig is not None and opt_sig["target"] == 0.0 and opt_sig["unlimited_runner"] is True, f"Expected unlimited runner target=0.0, got {opt_sig}"
     assert settings.MAX_DAILY_TRADES == 0, "MAX_DAILY_TRADES should be 0 (Dynamic Situation-Driven mode)"
 
     # Verify Situation-Driven RiskManager allows >4 trades on profitable/trending days, stops at 2 losses
@@ -422,6 +428,74 @@ def test_six_upgrades_end_to_end():
     assert ConfluenceStrategy().analyze_signal(df_ext) is None, "Overextended top (>2.8x ATR) should be blocked"
     print(" [PASS] All 6 upgrades + 2.8x ATR Top/Bottom Overextension Guard verified!")
 
+def test_rally_catcher_upgrades():
+    import tempfile
+    from data.data_fetcher import MarketDataFetcher
+    from execution.paper_engine import PaperExecutionEngine
+
+    # 1. Unlimited Rally Rider: target=0.0 must NOT close at +15 or +35; rides until Trailing SL
+    with tempfile.TemporaryDirectory() as tmpdir:
+        pe = PaperExecutionEngine(initial_capital=100000.0, journal_dir=tmpdir)
+        pe.execute_order("NIFTY 25400 CE", "BUY", 100.0, 25, 97.0, 0.0, "Unlimited test", 20.0)
+        assert pe.update_and_check_exits("NIFTY 25400 CE", 120.0, 118.0, 119.0) is None
+        assert pe.update_and_check_exits("NIFTY 25400 CE", 142.0, 139.0, 141.0) is None
+        assert "NIFTY 25400 CE" in pe.open_positions
+
+    # 2. Live Spot Merge (eliminates Yahoo Finance 1-3 min lag)
+    idx = pd.date_range("2026-12-28 09:50", periods=3, freq="5min", tz=settings.IST)
+    df_lag = pd.DataFrame({"Open": [25200.0]*3, "High": [25210.0]*3, "Low": [25195.0]*3, "Close": [25205.0]*3, "Volume": [0.0]*3}, index=idx)
+    merged = MarketDataFetcher.merge_live_spot_candle(df_lag, 25285.0, now_ist=datetime(2026, 12, 28, 10, 6, 0, tzinfo=settings.IST))
+    assert len(merged) == 4 and float(merged["Close"].iloc[-1]) == 25285.0
+
+    # 3. Kotak OI Sentiment & Spot LTP helper
+    class MockOCClient:
+        def option_chain(self, exchange="nse_fo", underlying="NIFTY"):
+            return {
+                "spot": {"ltp": "25400.5"},
+                "call": [
+                    {"inst": {"symbol": "NIFTY26D2925400CE", "strkPrc": "25400", "exp": "2099-12-31"},
+                     "quote": {"ltp": "110.0", "vol": "50000"}, "oi": {"cur": "100000", "prev": "150000"}},
+                ],
+                "put": [
+                    {"inst": {"symbol": "NIFTY26D2925400PE", "strkPrc": "25400", "exp": "2099-12-31"},
+                     "quote": {"ltp": "95.0", "vol": "80000"}, "oi": {"cur": "200000", "prev": "140000"}},
+                ],
+            }
+    kb = KotakNeoBroker()
+    kb.client = MockOCClient()
+    kb.is_authenticated = True
+    assert kb.get_live_nifty_spot() == 25400.5
+    sent = kb.get_nifty_oi_sentiment(25400.5)
+    assert sent["bias"] == "BULLISH" and sent["pcr"] == 2.0 and sent["ce_unwinding"] is True
+
+    # 4. Tight-Box Squeeze Breakout & PDH Breakout
+    dates_sq = pd.date_range("2026-12-28 09:15", periods=65, freq="5min")
+    base_c = [25180.0 + ((i % 2) * 4.0) for i in range(56)] + [25185.0, 25186.0, 25184.0, 25185.0, 25186.0, 25185.0, 25186.0, 25185.0, 25199.0]
+    df_sq = pd.DataFrame({
+        "Open": [c - 1.5 for c in base_c[:-1]] + [25185.0],
+        "High": [c + 2.5 for c in base_c[:-1]] + [25200.0],
+        "Low": [c - 2.5 for c in base_c[:-1]] + [25184.0],
+        "Close": base_c,
+        "Volume": [0.0]*65
+    }, index=dates_sq)
+    sq_sig = ConfluenceStrategy().analyze_signal(df_sq, oi_sentiment=sent)
+    assert sq_sig is not None and sq_sig["signal"] == "BUY", f"Expected Squeeze BUY signal, got {sq_sig}"
+
+    # 5. PDH Breakout (breaking yesterday's high 25285 -> close 25292 with realistic RSI ~60-68)
+    prev_dates = pd.date_range("2026-12-27 09:15", periods=45, freq="5min")
+    today_dates = pd.date_range("2026-12-28 09:15", periods=20, freq="5min")
+    all_dates = prev_dates.append(today_dates)
+    pdh_c = [25260.0 + ((i % 4) - 1.5) * 4 for i in range(44)] + [25280.0] + [25270.0 + ((i % 4) - 1.5) * 3 for i in range(18)] + [25283.0, 25292.0]
+    df_pdh = pd.DataFrame({
+        "Open": [c - 2 for c in pdh_c],
+        "High": [c + 5 for c in pdh_c[:44]] + [25285.0] + [c + 3 for c in pdh_c[45:]],
+        "Low": [c - 5 for c in pdh_c], "Close": pdh_c, "Volume": [0.0]*65
+    }, index=all_dates)
+    pdh_sig = ConfluenceStrategy().analyze_signal(df_pdh, oi_sentiment=sent)
+    assert pdh_sig is not None and "PDH Breakout" in pdh_sig["reason"], f"Expected PDH Breakout tag, got {pdh_sig}"
+
+    print(" [PASS] All 5 Rally-Catcher Upgrades (Unlimited Runner, Live Spot Merge, OI Sentiment, Squeeze, PDH) verified!")
+
 if __name__ == "__main__":
     test_opening_filter()
     test_htf_trend_filter()
@@ -433,5 +507,6 @@ if __name__ == "__main__":
     test_bulletproof_live_ltp_and_holiday_guard()
     test_telegram_notifier_formatting()
     test_six_upgrades_end_to_end()
+    test_rally_catcher_upgrades()
     test_kotak_ltp_live()
     print("\nALL VERIFICATION TESTS COMPLETED SUCCESSFULLY!")

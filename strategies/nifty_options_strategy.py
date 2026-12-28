@@ -48,9 +48,18 @@ class NiftyOptionsStrategy:
 
     def generate_option_signal(self, df: pd.DataFrame) -> Optional[Dict[str, Any]]:
         """
-        Analyzes Nifty 50 Index and returns an Options Trade Contract if signal triggers.
+        Analyzes Nifty 50 Index + Live Option Chain OI and returns an Options Trade Contract if signal triggers.
         """
-        index_signal = self.base_strategy.analyze_signal(df)
+        oi_sentiment = None
+        if getattr(self.config, "USE_OI_SENTIMENT_FILTER", True) and self.broker and hasattr(self.broker, "get_nifty_oi_sentiment"):
+            try:
+                latest_spot = float(df["Close"].iloc[-1]) if df is not None and not df.empty else 0.0
+                if latest_spot > 0:
+                    oi_sentiment = self.broker.get_nifty_oi_sentiment(latest_spot)
+            except Exception:
+                oi_sentiment = None
+
+        index_signal = self.base_strategy.analyze_signal(df, oi_sentiment=oi_sentiment)
         if not index_signal:
             return None
 
@@ -87,9 +96,12 @@ class NiftyOptionsStrategy:
         option_risk = max(2.5, option_risk)
 
         option_sl = round(max(2.0, option_entry_price - option_risk), 1)
-        # Ensure target is at least +15.0 pts (1:3 R:R on 5-pt SL) so winning runners aren't clipped early
-        min_target_pts = getattr(self.config, "OPTION_MIN_TARGET_POINTS", 15.0)
-        option_target = round(option_entry_price + max(min_target_pts, option_risk * self.config.RISK_REWARD_RATIO), 1)
+        unlimited_runner = bool(getattr(self.config, "OPTION_UNLIMITED_RUNNER", True))
+        if unlimited_runner:
+            option_target = 0.0
+        else:
+            min_target_pts = getattr(self.config, "OPTION_MIN_TARGET_POINTS", 15.0)
+            option_target = round(option_entry_price + max(min_target_pts, option_risk * self.config.RISK_REWARD_RATIO), 1)
 
         return {
             "signal": "BUY",
@@ -103,6 +115,7 @@ class NiftyOptionsStrategy:
             "price_source": price_source,
             "stop_loss": option_sl,
             "target": option_target,
+            "unlimited_runner": unlimited_runner,
             "option_risk_per_share": option_risk,
             "index_atr": atr,
             "lot_size": self.config.OPTION_LOT_SIZE,

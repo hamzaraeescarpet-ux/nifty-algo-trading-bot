@@ -200,9 +200,9 @@ class RiskManager:
             gain = peak_price - entry_price
             new_sl = curr_sl
 
-            # Stage 2 (SL above buy price -> 5.0-pt trailing cushion behind peak; tightens to 4.0 pts past +20 pts)
+            # Stage 2+: SL above buy price -> 5.0-pt trail up to +20, 4.0-pt up to +35, 3.0-pt tight lock past +35
             if gain >= 5.5:
-                trail_gap = 4.0 if gain >= 20.0 else 5.0
+                trail_gap = 3.0 if gain >= 35.0 else (4.0 if gain >= 20.0 else 5.0)
                 candidate = round(max(entry_price + 0.5, peak_price - trail_gap), 1)
                 new_sl = max(new_sl, candidate)
             # Stage 1: Move SL above buy price (+0.5 pt tax shield) once gain reaches +2.5 pts
@@ -223,7 +223,7 @@ class RiskManager:
             new_sl = curr_sl
 
             if gain >= 5.5:
-                trail_gap = 4.0 if gain >= 20.0 else 5.0
+                trail_gap = 3.0 if gain >= 35.0 else (4.0 if gain >= 20.0 else 5.0)
                 candidate = round(min(entry_price - 0.5, lowest_seen + trail_gap), 1)
                 new_sl = min(new_sl, candidate)
             elif gain >= 2.5:

@@ -141,8 +141,8 @@ class PaperExecutionEngine:
             exit_reason = "3:15 PM EOD SQUARE_OFF"
 
         elif direction == "BUY":
-            # Target Hit Check
-            if high_price >= target:
+            # Target Hit Check (only if a fixed target > 0 is configured; 0 = Unlimited Rally Rider)
+            if target and target > 0 and high_price >= target:
                 exit_triggered = True
                 exit_price = target
                 exit_reason = "TARGET HIT (PROFIT)"
@@ -153,8 +153,8 @@ class PaperExecutionEngine:
                 exit_reason = "TRAILING SL HIT" if sl > pos["initial_sl"] else "STOP LOSS HIT"
 
         elif direction == "SELL":
-            # Target Hit Check
-            if low_price <= target:
+            # Target Hit Check (only if a fixed target > 0 is configured)
+            if target and target > 0 and low_price <= target:
                 exit_triggered = True
                 exit_price = target
                 exit_reason = "TARGET HIT (PROFIT)"

@@ -613,9 +613,12 @@ def main():
                 break
 
             try:
-                # Fetch latest Nifty 50 5m candles
+                # Fetch latest Nifty 50 5m candles + patch real-time Kotak Neo Spot (0-sec lag!)
                 df = fetcher.get_historical_data(settings.INDEX_SYMBOL, interval=settings.TIMEFRAME, period="5d")
                 if df is not None and not df.empty:
+                    live_spot = kotak_broker.get_live_nifty_spot() if kotak_broker.is_authenticated else None
+                    if live_spot:
+                        df = fetcher.merge_live_spot_candle(df, live_spot, now_ist=now_ist, bar_minutes=5)
                     latest = df.iloc[-1]
                     spot_close = float(latest['Close'])
                     spot_high = float(latest['High'])
@@ -642,8 +645,9 @@ def main():
                             paper_broker.update_trailing_sl(symbol, new_sl)
                             print(f"[TRAILING SL] {symbol}: Stop-Loss moved from Rs. {old_sl} to Rs. {new_sl} (Profit Locked!)")
 
-                        # 2. Evaluate Exits against Target and (newly updated) Trailing SL
-                        would_exit = (curr_opt_low <= pos["stop_loss"]) or (curr_opt_high >= pos["target"])
+                        # 2. Evaluate Exits against Target (if fixed > 0) and (newly updated) Trailing SL
+                        pos_tgt = pos.get("target") or 0
+                        would_exit = (curr_opt_low <= pos["stop_loss"]) or (pos_tgt > 0 and curr_opt_high >= pos_tgt)
                         if would_exit:
                             execute_live_broker_exit(kotak_broker, pos)
                         closed = paper_broker.update_and_check_exits(
@@ -732,8 +736,9 @@ def main():
                                         pos["broker_order_id"] = live_exec.get("order_id", "")
                                     paper_broker.save_state()
                                     notifier.send_trade_entry(pos)
+                                    tgt_disp = f"Rs. {opt_tgt}" if opt_tgt > 0 else "Unlimited (Trailing SL)"
                                     print(f"\n[{now_str} IST] [SIGNAL] BUY {total_shares}x {contract} @ Rs. {opt_entry}")
-                                    print(f"   SL: Rs. {opt_sl} | Target: Rs. {opt_tgt} | Underlying Spot: {pos['entry_spot']}")
+                                    print(f"   SL: Rs. {opt_sl} | Target: {tgt_disp} | Underlying Spot: {pos['entry_spot']}")
                 else:
                     if iteration % 10 == 1:
                         print(f"[{now_str} IST] Waiting for next market candle update...")

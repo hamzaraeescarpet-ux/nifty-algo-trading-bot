@@ -143,6 +143,105 @@ class KotakNeoBroker:
             return contract["ltp"]
         return None
 
+    def get_live_nifty_spot(self) -> Optional[float]:
+        """
+        Fetches real-time Nifty 50 Spot LTP directly from Kotak Neo (0-sec lag)
+        using option_chain['spot'] first, falling back to nse_cm quotes.
+        """
+        if not self.is_authenticated or self.client is None:
+            return None
+        oc = self._fetch_option_chain()
+        if oc and isinstance(oc, dict):
+            spot_info = oc.get("spot")
+            if isinstance(spot_info, dict) and spot_info.get("ltp") is not None:
+                try:
+                    val = float(spot_info["ltp"])
+                    if val > 1000:
+                        return val
+                except (ValueError, TypeError):
+                    pass
+        try:
+            q = self.client.quotes(
+                instrument_tokens=[{"instrument_token": "Nifty 50", "exchange_segment": "nse_cm"}],
+                quote_type="ltp",
+            )
+            if isinstance(q, list) and q and q[0].get("ltp") is not None:
+                val = float(q[0]["ltp"])
+                if val > 1000:
+                    return val
+        except Exception:
+            pass
+        return None
+
+    def get_nifty_oi_sentiment(self, spot_price: float, num_strikes: int = 3) -> Optional[Dict[str, Any]]:
+        """
+        Analyzes live ATM +- num_strikes Option Chain Open Interest & Volume
+        to detect real-time short-covering / institutional positioning.
+        """
+        oc = self._fetch_option_chain()
+        if not oc or not isinstance(oc, dict) or spot_price <= 0:
+            return None
+
+        step = getattr(self.config, "ATM_STRIKE_STEP", 50)
+        atm = int(round(spot_price / step) * step)
+        target_strikes = {str(atm + k * step) for k in range(-num_strikes, num_strikes + 1)}
+        today_str = self.config.get_now_ist().strftime("%Y-%m-%d")
+
+        def _agg_side(items):
+            # Group by strike and pick nearest upcoming expiry per strike
+            by_strike = {}
+            for item in items or []:
+                inst = item.get("inst", {})
+                s_str = str(inst.get("strkPrc", ""))
+                if s_str not in target_strikes:
+                    continue
+                exp = str(inst.get("exp", "9999-99-99"))
+                if exp < today_str:
+                    continue
+                if s_str not in by_strike or exp < by_strike[s_str][0]:
+                    by_strike[s_str] = (exp, item)
+
+            tot_oi = 0.0
+            tot_prev_oi = 0.0
+            tot_vol = 0.0
+            for _, item in by_strike.values():
+                oi_d = item.get("oi", {}) or {}
+                q_d = item.get("quote", {}) or {}
+                tot_oi += float(oi_d.get("cur") or 0.0)
+                tot_prev_oi += float(oi_d.get("prev") or 0.0)
+                tot_vol += float(q_d.get("vol") or 0.0)
+            return tot_oi, tot_prev_oi, tot_vol
+
+        try:
+            ce_oi, ce_prev, ce_vol = _agg_side(oc.get("call", []))
+            pe_oi, pe_prev, pe_vol = _agg_side(oc.get("put", []))
+            if ce_oi <= 0 and pe_oi <= 0:
+                return None
+
+            pcr = round(pe_oi / ce_oi, 2) if ce_oi > 0 else 1.0
+            ce_unwinding = ce_prev > 0 and ce_oi < ce_prev
+            pe_unwinding = pe_prev > 0 and pe_oi < pe_prev
+
+            if pcr >= 1.15 or (ce_unwinding and pe_oi >= ce_oi):
+                bias = "BULLISH"
+            elif pcr <= 0.85 or (pe_unwinding and ce_oi >= pe_oi):
+                bias = "BEARISH"
+            else:
+                bias = "NEUTRAL"
+
+            return {
+                "bias": bias,
+                "pcr": pcr,
+                "ce_oi": int(ce_oi),
+                "pe_oi": int(pe_oi),
+                "ce_vol": int(ce_vol),
+                "pe_vol": int(pe_vol),
+                "ce_unwinding": ce_unwinding,
+                "pe_unwinding": pe_unwinding,
+            }
+        except Exception:
+            return None
+
     def place_option_order(
         self,
         trading_symbol: str,

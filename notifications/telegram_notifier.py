@@ -80,10 +80,11 @@ class TelegramNotifier:
         tgt = float(pos.get("target", 0.0))
         spot = float(pos.get("entry_spot", 0.0))
         reason = html.escape(str(pos.get("reason", ""))[:180])
+        tgt_str = f"Rs. {tgt:.1f}" if tgt > 0 else "🚀 Unlimited (Trailing SL)"
         msg = (
             f"📈 <b>TRADE ENTRY: {symbol}</b>\n"
             f"• Buy @ <b>Rs. {entry:.1f}</b> (Qty: {qty})\n"
-            f"• SL: Rs. {sl:.1f} | Target: Rs. {tgt:.1f}\n"
+            f"• SL: Rs. {sl:.1f} | Target: {tgt_str}\n"
             f"• Spot: {spot:,.2f}\n"
             f"• Reason: {reason}"
         )

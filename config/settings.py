@@ -77,6 +77,9 @@ USE_HTF_TREND_FILTER = True   # Never buy CE when 15m is Bearish, never buy PE w
 
 # --- INSTITUTIONAL BREAKOUT & VOLUME SURGE (Big Runner Filters) ---
 USE_ORB_BREAKOUT = True          # Only enter on Breakout above Opening Range/Day High (CE) or below Opening Range/Day Low (PE)
+USE_PDH_PDL_BREAKOUT = True      # Previous Day High/Low (PDH/PDL) breakout boost for major rallies
+USE_SQUEEZE_BREAKOUT = True      # Tight-box volatility squeeze breakout detector
+USE_OI_SENTIMENT_FILTER = True   # Live Kotak Option Chain ATM OI & Short-Covering confirmation
 USE_VOLUME_FILTER = True         # Institutional Volume Confirmation (filters low volume retail fakeouts)
 VOLUME_SPIKE_MULTIPLIER = 1.15   # Volume must be at least 1.15x of 20-period moving average volume
 
@@ -88,7 +91,8 @@ ATM_STRIKE_STEP = 50              # Nifty strikes are every 50 points (e.g. 2500
 OPTION_DELTA = 0.5                # Delta for ATM options
 OPTION_MAX_SL_POINTS = float(os.getenv("OPTION_MAX_SL_POINTS", 3.0))  # Tight 3.0 pts initial SL (max Rs. 75 risk/lot before breakeven)
 OPTION_HIGH_PREMIUM_SL_POINTS = float(os.getenv("OPTION_HIGH_PREMIUM_SL_POINTS", 3.0))  # Strict 3.0 pts initial SL across all premiums until trade moves above buy price
-OPTION_MIN_TARGET_POINTS = float(os.getenv("OPTION_MIN_TARGET_POINTS", 15.0))  # Min +15.0 pts target (+Rs. 375/lot) so runners aren't clipped at +8 pts
+OPTION_UNLIMITED_RUNNER = os.getenv("OPTION_UNLIMITED_RUNNER", "true").lower() == "true"  # No fixed +15 exit cap; ride big rallies on Trailing SL
+OPTION_MIN_TARGET_POINTS = float(os.getenv("OPTION_MIN_TARGET_POINTS", 15.0))  # Reference target used only if OPTION_UNLIMITED_RUNNER=false
 MAX_OPTION_LOTS = int(os.getenv("MAX_OPTION_LOTS", 1))                # Strict 1 lot (25 qty) cap to prevent oversized losses
 
 # Watchlist for Equity or Index

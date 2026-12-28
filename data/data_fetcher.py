@@ -99,3 +99,44 @@ class MarketDataFetcher:
         if df is not None and not df.empty:
             return df.iloc[-1]
         return None
+
+    @staticmethod
+    def merge_live_spot_candle(df: pd.DataFrame, live_spot: Optional[float], now_ist: Optional[datetime] = None, bar_minutes: int = 5) -> pd.DataFrame:
+        """
+        Eliminates Yahoo Finance 1-3 minute candle lag by patching/appending the
+        active 5m bar using real-time Kotak Neo Nifty 50 Spot LTP.
+        """
+        if df is None or df.empty or live_spot is None or live_spot <= 1000:
+            return df
+        if not isinstance(df.index, pd.DatetimeIndex):
+            return df
+
+        now_dt = now_ist or settings.get_now_ist()
+        bucket_min = (now_dt.minute // bar_minutes) * bar_minutes
+        bucket_ts = now_dt.replace(minute=bucket_min, second=0, microsecond=0)
+
+        out = df.copy()
+        if out.index.tz is None:
+            out.index = out.index.tz_localize(settings.IST)
+        elif out.index.tz != settings.IST:
+            out.index = out.index.tz_convert(settings.IST)
+
+        last_ts = out.index[-1]
+        spot_val = round(float(live_spot), 2)
+
+        if last_ts == bucket_ts:
+            out.iloc[-1, out.columns.get_loc('Close')] = spot_val
+            out.iloc[-1, out.columns.get_loc('High')] = max(float(out.iloc[-1]['High']), spot_val)
+            out.iloc[-1, out.columns.get_loc('Low')] = min(float(out.iloc[-1]['Low']), spot_val)
+        elif last_ts < bucket_ts:
+            new_row = {col: 0.0 for col in out.columns}
+            new_row['Open'] = spot_val
+            new_row['High'] = spot_val
+            new_row['Low'] = spot_val
+            new_row['Close'] = spot_val
+            if 'Proxy_Volume' in out.columns and len(out) > 0:
+                new_row['Proxy_Volume'] = float(out['Proxy_Volume'].iloc[-1])
+            new_df = pd.DataFrame([new_row], index=pd.DatetimeIndex([bucket_ts], tz=settings.IST))
+            out = pd.concat([out, new_df])
+
+        return out

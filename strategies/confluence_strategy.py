@@ -130,7 +130,7 @@ class ConfluenceStrategy:
             print(f"[ConfluenceStrategy] HTF trend error: {e}")
         return "NEUTRAL"
 
-    def analyze_signal(self, df: pd.DataFrame) -> Optional[Dict[str, Any]]:
+    def analyze_signal(self, df: pd.DataFrame, oi_sentiment: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
         """
         Analyzes the latest completed candle for high-probability Institutional setups.
         """
@@ -164,8 +164,39 @@ class ConfluenceStrategy:
         is_micro_breakout = (close > h3) or (close < l3)
         is_macd_accelerating = abs(curr_macd) > abs(prev_macd)
 
-        # Agile Strength Filter: Allow when ADX confirms trend OR MACD acceleration breaks 3-bar micro-range
-        has_trend_strength = (adx >= self.config.ADX_MIN_THRESHOLD) or (is_macd_accelerating and is_micro_breakout)
+        # Tight-Box Volatility Squeeze Breakout (catches first explosion out of 40-min consolidation)
+        squeeze_long = False
+        squeeze_short = False
+        if getattr(self.config, "USE_SQUEEZE_BREAKOUT", True) and len(df) >= 10:
+            box_df = df.iloc[-9:-1]
+            box_high = float(box_df['High'].max())
+            box_low = float(box_df['Low'].min())
+            avg_box_atr = float(box_df['ATR'].mean())
+            is_tight_box = avg_box_atr > 0 and (box_high - box_low) <= (1.8 * avg_box_atr)
+            open_p = float(curr['Open'])
+            if is_tight_box:
+                squeeze_long = (
+                    close > box_high
+                    and (close - open_p) >= (0.45 * atr)
+                    and close > float(curr['VWAP'])
+                    and curr_macd > prev_macd
+                    and (self.config.RSI_BUY_MIN <= curr['RSI'] <= self.config.RSI_BUY_MAX)
+                )
+                squeeze_short = (
+                    close < box_low
+                    and (open_p - close) >= (0.45 * atr)
+                    and close < float(curr['VWAP'])
+                    and curr_macd < prev_macd
+                    and (self.config.RSI_SELL_MIN <= curr['RSI'] <= self.config.RSI_SELL_MAX)
+                )
+
+        # Agile Strength Filter: Allow when ADX confirms trend, MACD breaks 3-bar swing, OR Tight-Box Squeeze explodes
+        has_trend_strength = (
+            (adx >= self.config.ADX_MIN_THRESHOLD)
+            or (is_macd_accelerating and is_micro_breakout)
+            or squeeze_long
+            or squeeze_short
+        )
         if not has_trend_strength:
             return None
 
@@ -191,19 +222,33 @@ class ConfluenceStrategy:
             # Explicit zero volume on a live proxy-enabled feed indicates illiquid/halted bar
             has_healthy_volume = False
 
-        # Check Key Level / Opening Range Breakout (ORB & Day High/Low)
+        # Check Key Level / Opening Range Breakout (ORB & Previous Day High/Low PDH/PDL)
         use_orb = getattr(self.config, "USE_ORB_BREAKOUT", True)
+        use_pdh_pdl = getattr(self.config, "USE_PDH_PDL_BREAKOUT", True)
         is_breakout_long = True
         is_breakout_short = True
         fresh_orb_long = False
         fresh_orb_short = False
+        fresh_pdh_breakout = False
+        fresh_pdl_breakdown = False
 
         if len(df) >= 12 and isinstance(df.index, pd.DatetimeIndex):
             curr_date = df.index[-1].date()
             session_candles = df[df.index.date == curr_date]
+            prev_close = float(prev['Close'])
+
+            if use_pdh_pdl:
+                prev_days_df = df[df.index.date < curr_date]
+                if not prev_days_df.empty:
+                    prev_date = prev_days_df.index[-1].date()
+                    prev_session = prev_days_df[prev_days_df.index.date == prev_date]
+                    pdh = float(prev_session['High'].max())
+                    pdl = float(prev_session['Low'].min())
+                    fresh_pdh_breakout = prev_close <= pdh and close > pdh
+                    fresh_pdl_breakdown = prev_close >= pdl and close < pdl
+
             if len(session_candles) >= 4:
                 past_session = session_candles.iloc[:-1]
-                prev_close = float(prev['Close'])
                 session_high = float(past_session['High'].max()) if not past_session.empty else float(curr['High'])
                 session_low = float(past_session['Low'].min()) if not past_session.empty else float(curr['Low'])
 
@@ -215,9 +260,14 @@ class ConfluenceStrategy:
                 fresh_orb_short = (prev_close >= orb_low and close < orb_low) or (close < session_low)
 
                 if use_orb:
-                    # Allow breakout beyond ORB High/Low OR strong continuation aligned with 15m HTF
-                    is_breakout_long = (close >= orb_high) or (close >= session_high * 0.999) or (htf_trend == "BULLISH")
-                    is_breakout_short = (close <= orb_low) or (close <= session_low * 1.001) or (htf_trend == "BEARISH")
+                    # Allow breakout beyond ORB/PDH/Squeeze OR continuation aligned with 15m HTF
+                    is_breakout_long = (close >= orb_high) or (close >= session_high * 0.999) or fresh_pdh_breakout or squeeze_long or (htf_trend == "BULLISH")
+                    is_breakout_short = (close <= orb_low) or (close <= session_low * 1.001) or fresh_pdl_breakdown or squeeze_short or (htf_trend == "BEARISH")
+
+        # Live Kotak Option Chain OI Sentiment & Short-Covering check
+        oi_bias = str(oi_sentiment.get("bias", "NEUTRAL")).upper() if isinstance(oi_sentiment, dict) else "NEUTRAL"
+        oi_pcr = float(oi_sentiment.get("pcr", 1.0)) if isinstance(oi_sentiment, dict) else 1.0
+        use_oi = getattr(self.config, "USE_OI_SENTIMENT_FILTER", True) and isinstance(oi_sentiment, dict)
 
         # --- BUY (LONG / CALL CE) CONDITIONS ---
         # 1. Supertrend is Green
@@ -242,12 +292,18 @@ class ConfluenceStrategy:
             (prev['MACD_Hist'] <= 0 and curr['MACD_Hist'] > 0) or
             (prev['Close'] <= prev['VWAP'] and curr['Close'] > curr['VWAP']) or
             fresh_orb_long or
+            fresh_pdh_breakout or
+            squeeze_long or
             (close > h3 and curr_macd > prev_macd)
         )
 
-        if is_bullish_trend and is_bullish_momentum and bullish_trigger:
-            # Multi-Timeframe Alignment: Allow V-reversal immediate entry when ADX >= 22 + all 5m indicators align
-            strong_v_reversal = (adx >= 22.0 and has_healthy_volume and is_breakout_long)
+        if ((is_bullish_trend and is_bullish_momentum) or squeeze_long) and bullish_trigger:
+            if use_oi and oi_bias == "BEARISH" and oi_pcr <= 0.75:
+                return None
+
+            # Multi-Timeframe Alignment: Allow V-reversal/PDH/Squeeze/OI-Short-Covering immediate entry
+            oi_bull_boost = use_oi and oi_bias == "BULLISH" and adx >= 19.0
+            strong_v_reversal = ((adx >= 22.0 or fresh_pdh_breakout or squeeze_long or oi_bull_boost) and has_healthy_volume and is_breakout_long)
             if getattr(self.config, "USE_HTF_TREND_FILTER", True) and htf_trend == "BEARISH" and not strong_v_reversal:
                 return None
 
@@ -263,6 +319,13 @@ class ConfluenceStrategy:
             risk = close - stop_loss
             target = round(close + (self.config.RISK_REWARD_RATIO * risk), 2)
             htf_tag = "V-REVERSAL" if (htf_trend == "BEARISH" and strong_v_reversal) else htf_trend
+            tags = ["ST Green" if curr['Supertrend_Direction'] == 1 else "Squeeze Box", "VWAP", "EMA20", f"ADX {adx:.1f}", f"HTF {htf_tag}"]
+            if fresh_pdh_breakout:
+                tags.append("PDH Breakout")
+            if squeeze_long:
+                tags.append("Squeeze")
+            if oi_bull_boost:
+                tags.append(f"OI Bullish(PCR {oi_pcr})")
 
             return {
                 "signal": "BUY",
@@ -275,7 +338,7 @@ class ConfluenceStrategy:
                 "supertrend": round(curr['Supertrend'], 2),
                 "vwap": round(curr['VWAP'], 2),
                 "htf_trend": htf_tag,
-                "reason": f"Bullish Confluence: ST Green + VWAP + EMA20 + ADX {adx:.1f} + HTF {htf_tag}"
+                "reason": "Bullish Confluence: " + " + ".join(tags)
             }
 
         # --- SELL (SHORT / PUT PE) CONDITIONS ---
@@ -301,12 +364,18 @@ class ConfluenceStrategy:
             (prev['MACD_Hist'] >= 0 and curr['MACD_Hist'] < 0) or
             (prev['Close'] >= prev['VWAP'] and curr['Close'] < curr['VWAP']) or
             fresh_orb_short or
+            fresh_pdl_breakdown or
+            squeeze_short or
             (close < l3 and curr_macd < prev_macd)
         )
 
-        if is_bearish_trend and is_bearish_momentum and bearish_trigger:
-            # Multi-Timeframe Alignment: Allow V-reversal immediate entry when ADX >= 22 + all 5m indicators align
-            strong_v_reversal = (adx >= 22.0 and has_healthy_volume and is_breakout_short)
+        if ((is_bearish_trend and is_bearish_momentum) or squeeze_short) and bearish_trigger:
+            if use_oi and oi_bias == "BULLISH" and oi_pcr >= 1.35:
+                return None
+
+            # Multi-Timeframe Alignment: Allow V-reversal/PDL/Squeeze/OI-Short-Covering immediate entry
+            oi_bear_boost = use_oi and oi_bias == "BEARISH" and adx >= 19.0
+            strong_v_reversal = ((adx >= 22.0 or fresh_pdl_breakdown or squeeze_short or oi_bear_boost) and has_healthy_volume and is_breakout_short)
             if getattr(self.config, "USE_HTF_TREND_FILTER", True) and htf_trend == "BULLISH" and not strong_v_reversal:
                 return None
 
@@ -322,6 +391,13 @@ class ConfluenceStrategy:
             risk = stop_loss - close
             target = round(close - (self.config.RISK_REWARD_RATIO * risk), 2)
             htf_tag = "V-REVERSAL" if (htf_trend == "BULLISH" and strong_v_reversal) else htf_trend
+            tags = ["ST Red" if curr['Supertrend_Direction'] == -1 else "Squeeze Box", "VWAP", "EMA20", f"ADX {adx:.1f}", f"HTF {htf_tag}"]
+            if fresh_pdl_breakdown:
+                tags.append("PDL Breakdown")
+            if squeeze_short:
+                tags.append("Squeeze")
+            if oi_bear_boost:
+                tags.append(f"OI Bearish(PCR {oi_pcr})")
 
             return {
                 "signal": "SELL",
@@ -334,7 +410,7 @@ class ConfluenceStrategy:
                 "supertrend": round(curr['Supertrend'], 2),
                 "vwap": round(curr['VWAP'], 2),
                 "htf_trend": htf_tag,
-                "reason": f"Bearish Confluence: ST Red + VWAP + EMA20 + ADX {adx:.1f} + HTF {htf_tag}"
+                "reason": "Bearish Confluence: " + " + ".join(tags)
             }
 
         return None
