@@ -246,8 +246,9 @@ class ConfluenceStrategy:
         )
 
         if is_bullish_trend and is_bullish_momentum and bullish_trigger:
-            # Multi-Timeframe Alignment: Never buy Call (CE) when 15m trend is Bearish!
-            if getattr(self.config, "USE_HTF_TREND_FILTER", True) and htf_trend == "BEARISH":
+            # Multi-Timeframe Alignment: Allow V-reversal immediate entry when ADX >= 22 + all 5m indicators align
+            strong_v_reversal = (adx >= 22.0 and has_healthy_volume and is_breakout_long)
+            if getattr(self.config, "USE_HTF_TREND_FILTER", True) and htf_trend == "BEARISH" and not strong_v_reversal:
                 return None
 
             # Institutional Volume Confirmation: Reject low-volume retail fakeouts
@@ -261,7 +262,8 @@ class ConfluenceStrategy:
             stop_loss = round(close - (self.config.ATR_SL_MULTIPLIER * atr), 2)
             risk = close - stop_loss
             target = round(close + (self.config.RISK_REWARD_RATIO * risk), 2)
-            
+            htf_tag = "V-REVERSAL" if (htf_trend == "BEARISH" and strong_v_reversal) else htf_trend
+
             return {
                 "signal": "BUY",
                 "price": round(close, 2),
@@ -272,8 +274,8 @@ class ConfluenceStrategy:
                 "rsi": round(curr['RSI'], 1),
                 "supertrend": round(curr['Supertrend'], 2),
                 "vwap": round(curr['VWAP'], 2),
-                "htf_trend": htf_trend,
-                "reason": f"Bullish Confluence: ST Green + VWAP + EMA20 + ADX {adx:.1f} + HTF {htf_trend}"
+                "htf_trend": htf_tag,
+                "reason": f"Bullish Confluence: ST Green + VWAP + EMA20 + ADX {adx:.1f} + HTF {htf_tag}"
             }
 
         # --- SELL (SHORT / PUT PE) CONDITIONS ---
@@ -303,8 +305,9 @@ class ConfluenceStrategy:
         )
 
         if is_bearish_trend and is_bearish_momentum and bearish_trigger:
-            # Multi-Timeframe Alignment: Never buy Put (PE) when 15m trend is Bullish!
-            if getattr(self.config, "USE_HTF_TREND_FILTER", True) and htf_trend == "BULLISH":
+            # Multi-Timeframe Alignment: Allow V-reversal immediate entry when ADX >= 22 + all 5m indicators align
+            strong_v_reversal = (adx >= 22.0 and has_healthy_volume and is_breakout_short)
+            if getattr(self.config, "USE_HTF_TREND_FILTER", True) and htf_trend == "BULLISH" and not strong_v_reversal:
                 return None
 
             # Institutional Volume Confirmation: Reject low-volume retail fakeouts
@@ -318,7 +321,8 @@ class ConfluenceStrategy:
             stop_loss = round(close + (self.config.ATR_SL_MULTIPLIER * atr), 2)
             risk = stop_loss - close
             target = round(close - (self.config.RISK_REWARD_RATIO * risk), 2)
-            
+            htf_tag = "V-REVERSAL" if (htf_trend == "BULLISH" and strong_v_reversal) else htf_trend
+
             return {
                 "signal": "SELL",
                 "price": round(close, 2),
@@ -329,8 +333,8 @@ class ConfluenceStrategy:
                 "rsi": round(curr['RSI'], 1),
                 "supertrend": round(curr['Supertrend'], 2),
                 "vwap": round(curr['VWAP'], 2),
-                "htf_trend": htf_trend,
-                "reason": f"Bearish Confluence: ST Red + VWAP + EMA20 + ADX {adx:.1f} + HTF {htf_trend}"
+                "htf_trend": htf_tag,
+                "reason": f"Bearish Confluence: ST Red + VWAP + EMA20 + ADX {adx:.1f} + HTF {htf_tag}"
             }
 
         return None

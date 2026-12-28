@@ -171,12 +171,24 @@ def test_agile_momentum_and_target():
     can_6th, msg_6th = rm.can_open_trade(0, current_time=dt_noon)
     assert can_6th, f"Expected 6th trade allowed in profitable market, got blocked: {msg_6th}"
 
+    # Verify Loss-Streak Pause rules: 1 loss -> 5m pause, 2+ losses -> 10m pause (no full-day lockout)
     rm_loss = RiskManager()
-    rm_loss.update_daily_pnl(-125.0)
-    rm_loss.update_daily_pnl(-125.0)
-    can_after_2_loss, _ = rm_loss.can_open_trade(0, current_time=dt_noon)
-    assert not can_after_2_loss, "2 consecutive losses must still pause the session"
-    print(f" [PASS] Situation-driven trade governance & +15.0 pt Target verified (6th trade allowed when profitable, paused on 2 losses)")
+    t_exit1 = datetime(2026, 12, 28, 9, 40, 39)
+    rm_loss.update_daily_pnl(-75.0)
+    rm_loss.register_trade_exit(t_exit1)
+    can_3m, _ = rm_loss.can_open_trade(0, current_time=datetime(2026, 12, 28, 9, 43, 0))
+    assert not can_3m, "1 loss must pause for 5 mins"
+    can_5m, _ = rm_loss.can_open_trade(0, current_time=datetime(2026, 12, 28, 9, 45, 45))
+    assert can_5m, "Should resume after 5-min pause on 1 loss"
+
+    t_exit2 = datetime(2026, 12, 28, 9, 56, 7)
+    rm_loss.update_daily_pnl(-75.0)
+    rm_loss.register_trade_exit(t_exit2)
+    can_7m, _ = rm_loss.can_open_trade(0, current_time=datetime(2026, 12, 28, 10, 3, 0))
+    assert not can_7m, "2 consecutive losses must pause for 10 mins"
+    can_10m, _ = rm_loss.can_open_trade(0, current_time=datetime(2026, 12, 28, 10, 6, 15))
+    assert can_10m, "Should resume cleanly after 10-min breather on 2 consecutive losses"
+    print(f" [PASS] Loss-streak dynamic pauses (5m after 1 loss, 10m after 2 losses) & +15.0 pt Target verified!")
 
 def test_ci_handoff_and_state_recovery():
     import tempfile

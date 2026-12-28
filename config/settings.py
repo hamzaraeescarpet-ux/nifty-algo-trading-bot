@@ -32,6 +32,8 @@ RISK_PER_TRADE_PERCENT = float(os.getenv("RISK_PER_TRADE_PERCENT", 1.0))  # 1% r
 MAX_DAILY_LOSS_PERCENT = float(os.getenv("MAX_DAILY_LOSS_PERCENT", 2.0))  # 2% Circuit Breaker (stops trading if hit)
 MAX_OPEN_POSITIONS = int(os.getenv("MAX_OPEN_POSITIONS", 1))  # Strict 1 active trade at a time
 COOLDOWN_MINUTES = int(os.getenv("COOLDOWN_MINUTES", 0))  # 0 = No artificial time gap between trades (closed-candle guard prevents same-bar double entry)
+PAUSE_ON_1_LOSS_MINUTES = int(os.getenv("PAUSE_ON_1_LOSS_MINUTES", 5))    # 5-min pause after 1 loss trade
+PAUSE_ON_2_LOSS_MINUTES = int(os.getenv("PAUSE_ON_2_LOSS_MINUTES", 10))   # 10-min pause after 2+ consecutive losses (no full-day lockout)
 MAX_DAILY_TRADES = int(os.getenv("MAX_DAILY_TRADES", 0))  # 0 = Dynamic Situation-Driven (no fixed 4-trade cap; adapts to trend & risk)
 RISK_REWARD_RATIO = max(3.0, float(_adaptive.get("risk_reward_ratio", os.getenv("RISK_REWARD_RATIO", 3.0))))  # 1:3 R:R (+15 pts target on 5 pt SL)
 BREAKEVEN_R_RATIO = float(_adaptive.get("breakeven_r_ratio", 0.6))  # Adaptive Breakeven Trigger

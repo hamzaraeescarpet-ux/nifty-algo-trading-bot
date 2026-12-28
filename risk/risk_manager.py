@@ -112,11 +112,11 @@ class RiskManager:
 
     def can_open_trade(self, open_positions_count: int, current_time: Optional[datetime] = None) -> Tuple[bool, str]:
         """
-        Validates trade entry with dynamic Smart-Scaling & Profit Rider:
-        - Consecutive Loss Shield: 2 consecutive losses pause the session (protects against choppy whipsaws).
-        - Trending Market (ADX >= 25 or Regime TRENDING): Expands max daily trades up to 4.
-        - Sideways/Chop Market (ADX < 25): Strict 2 trades cap to prevent overtrading.
-        - Profit Rider: If net daily PnL > 0, allows riding the trend up to 4 trades.
+        Validates trade entry with adaptive Loss-Streak Pause & Max Daily Loss Protection:
+        - Daily Max Loss Circuit Breaker (2% capital protection).
+        - 09:30 AM Opening Range Filter.
+        - 1 Consecutive Loss -> 5-minute pause; 2+ Consecutive Losses -> 10-minute pause (auto-resumes).
+        - Zero artificial gap after winning/breakeven trades when COOLDOWN_MINUTES == 0.
         """
         if self.is_circuit_breaker_tripped:
             return False, f"Daily Max Loss Limit reached (Rs. {abs(self.daily_pnl):.2f} / Rs. {self.max_daily_loss:.2f}). Trading paused for today."
@@ -128,35 +128,29 @@ class RiskManager:
             if time_str < start_time:
                 return False, f"Opening Range Filter Active: Trading starts at {start_time} AM (observing market structure & letting VWAP settle)."
 
-        # 1. Consecutive Loss Shield: Stop if 2 trades in a row hit loss
-        if self.daily_consecutive_losses >= 2:
-            return False, "Consecutive Loss Shield Active: 2 trades in a row hit loss. Market is choppy/unfavorable. Session paused to preserve capital."
-
-        # 2. Situation-Driven Trade Governance (No rigid 4-trade limit!)
-        #    - If user explicitly sets MAX_DAILY_TRADES > 0, respect it.
-        #    - If MAX_DAILY_TRADES == 0 (Dynamic Mode):
-        #        * Profitable or Trending day -> Unlimited valid signals (can take 5, 6, 7+ trades as market dictates)
-        #        * Negative PnL in non-trending market -> Soft 3-trade defensive cap (plus 2-loss shield stops bad days at 2)
         max_cfg_trades = int(getattr(self.config, "MAX_DAILY_TRADES", 0))
-        is_trending = ("TRENDING" in self.market_regime.upper()) or (self.current_adx >= 20.0)
-        is_profitable_or_even = (self.daily_pnl >= 0.0)
-
-        if max_cfg_trades > 0:
-            if self.daily_trades_count >= max_cfg_trades:
-                return False, f"Manual daily trade limit ({max_cfg_trades}) reached. Capital protected."
-        else:
-            if not is_trending and not is_profitable_or_even and self.daily_trades_count >= 3:
-                return False, "Defensive Situation Shield: Net PnL negative in non-trending market after 3 trades. Pausing to protect capital."
+        if max_cfg_trades > 0 and self.daily_trades_count >= max_cfg_trades:
+            return False, f"Manual daily trade limit ({max_cfg_trades}) reached. Capital protected."
 
         if open_positions_count >= self.config.MAX_OPEN_POSITIONS:
             return False, f"Maximum allowed open positions ({self.config.MAX_OPEN_POSITIONS}) already reached."
 
-        # 3. Anti-Whipsaw Cooldown: Prevent re-entering right after a trade closed (if configured)
-        if self.cooldown_minutes > 0 and self.last_exit_time:
+        # Dynamic Loss-Streak Pause (1 loss -> 5 mins, 2+ losses -> 10 mins) or custom cooldown
+        required_pause = self.cooldown_minutes
+        if self.daily_consecutive_losses == 1:
+            required_pause = max(required_pause, int(getattr(self.config, "PAUSE_ON_1_LOSS_MINUTES", 5)))
+        elif self.daily_consecutive_losses >= 2:
+            required_pause = max(required_pause, int(getattr(self.config, "PAUSE_ON_2_LOSS_MINUTES", 10)))
+
+        if required_pause > 0 and self.last_exit_time:
             now = current_time if current_time else datetime.now()
             elapsed_mins = (now - self.last_exit_time).total_seconds() / 60.0
-            if elapsed_mins < self.cooldown_minutes:
-                rem = max(1, int(self.cooldown_minutes - elapsed_mins))
+            if elapsed_mins < required_pause:
+                rem = max(1, int(required_pause - elapsed_mins))
+                if self.daily_consecutive_losses >= 2:
+                    return False, f"2-Loss Pause active ({rem} mins left of {required_pause}m breather)."
+                if self.daily_consecutive_losses == 1:
+                    return False, f"1-Loss Pause active ({rem} mins left of {required_pause}m breather)."
                 return False, f"Anti-whipsaw cooldown active ({rem} mins left after last trade exit). Awaiting fresh market structure."
 
         return True, "Trade allowed"
