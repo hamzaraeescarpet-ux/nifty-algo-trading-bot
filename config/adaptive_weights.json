@@ -1,6 +1,6 @@
 {
     "version": "1.0",
-    "last_updated": "24-Dec-2026 15:10:15 IST",
+    "last_updated": "28-Dec-2026 15:10:11 IST",
     "market_regime": "CHOPPY_SIDEWAYS",
     "parameters": {
         "supertrend_period": 10,
@@ -11,23 +11,23 @@
         "rsi_buy_max": 75.0,
         "rsi_sell_min": 25.0,
         "rsi_sell_max": 52.0,
-        "adx_min_threshold": 17.0,
+        "adx_min_threshold": 18.0,
         "breakeven_r_ratio": 0.6,
         "risk_reward_ratio": 3.0,
         "atr_sl_multiplier": 1.4,
         "max_daily_trades": 0,
-        "cooldown_minutes": 7
+        "cooldown_minutes": 12
     },
     "latest_trade_analysis": {
-        "total_trades": 96,
+        "total_trades": 98,
         "wins": 40,
-        "losses": 56,
+        "losses": 58,
         "breakeven_saves": 23,
-        "win_rate": 41.67,
-        "false_breakouts": 20,
-        "false_breakout_rate": 35.71,
+        "win_rate": 40.82,
+        "false_breakouts": 22,
+        "false_breakout_rate": 37.93,
         "premature_reversals": 2,
-        "premature_reversal_rate": 3.57
+        "premature_reversal_rate": 3.45
     },
     "learning_logs": [
         {
@@ -794,6 +794,31 @@
                 "atr_sl_multiplier": 1.4,
                 "max_daily_trades": 0,
                 "cooldown_minutes": 7
+            }
+        },
+        {
+            "date": "28-Dec-2026",
+            "time": "15:10:11",
+            "regime": "CHOPPY_SIDEWAYS",
+            "total_trades": 98,
+            "win_rate": 40.82,
+            "pattern_identified": "False Breakout Trap: Price ne entry ke baad momentum lose kiya aur stop loss hit hua.",
+            "action_taken": "Trend confirmation filter (ADX threshold) aur cooldown ko thoda strict kiya gaya. | Choppy loss shield: ADX adapted to 18.0+ & Cooldown 12m",
+            "parameters": {
+                "supertrend_period": 10,
+                "supertrend_multiplier": 3.0,
+                "ema_fast": 20,
+                "ema_slow": 50,
+                "rsi_buy_min": 48.0,
+                "rsi_buy_max": 75.0,
+                "rsi_sell_min": 25.0,
+                "rsi_sell_max": 52.0,
+                "adx_min_threshold": 18.0,
+                "breakeven_r_ratio": 0.6,
+                "risk_reward_ratio": 3.0,
+                "atr_sl_multiplier": 1.4,
+                "max_daily_trades": 0,
+                "cooldown_minutes": 12
             }
         }
     ]
