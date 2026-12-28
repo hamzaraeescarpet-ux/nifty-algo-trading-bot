@@ -16,7 +16,7 @@
         "risk_reward_ratio": 3.0,
         "atr_sl_multiplier": 1.4,
         "max_daily_trades": 0,
-        "cooldown_minutes": 12
+        "cooldown_minutes": 0
     },
     "latest_trade_analysis": {
         "total_trades": 98,

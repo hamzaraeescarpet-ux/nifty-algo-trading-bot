@@ -87,22 +87,23 @@ def test_tight_sl_and_lots():
     assert max_loss <= 130.0, f"Max loss too high: {max_loss}"
 
 def test_breakout_volume_and_cooldown():
-    # 1. Test Cooldown
+    # 1. Verify default 0-minute gap (cooldown disabled per user preference)
+    assert settings.COOLDOWN_MINUTES == 0, f"Expected 0-min cooldown, got {settings.COOLDOWN_MINUTES}"
     rm = RiskManager()
     exit_time = datetime(2026, 11, 30, 9, 53, 19)
     rm.register_trade_exit(exit_time)
-    
-    # 09:56:23 (3 mins later) should be BLOCKED by 7-minute cooldown
-    time_956 = datetime(2026, 11, 30, 9, 56, 23)
-    can_trade, reason = rm.can_open_trade(0, current_time=time_956)
-    assert not can_trade, f"Expected cooldown block at 09:56, got {can_trade}"
-    print(f" [PASS] Cooldown correctly blocked rapid re-entry at 09:56: {reason}")
-    
-    # 10:01:00 (8 mins later) should be ALLOWED
-    time_1001 = datetime(2026, 11, 30, 10, 1, 0)
-    can_trade, reason = rm.can_open_trade(0, current_time=time_1001)
-    assert can_trade, f"Expected allowed at 10:01, got {can_trade}"
-    print(f" [PASS] Cooldown correctly allowed fresh setup at 10:01: {reason}")
+    time_954 = datetime(2026, 11, 30, 9, 54, 0)
+    can_trade, reason = rm.can_open_trade(0, current_time=time_954)
+    assert can_trade, f"Expected immediate next trade allowed with 0-min gap, got {reason}"
+    print(" [PASS] 0-minute trade gap verified: immediate next-signal entry allowed!")
+
+    # Also verify optional cooldown logic still works if manually configured
+    rm_custom = RiskManager()
+    rm_custom.cooldown_minutes = 7
+    rm_custom.register_trade_exit(exit_time)
+    can_block, _ = rm_custom.can_open_trade(0, current_time=datetime(2026, 11, 30, 9, 56, 23))
+    assert not can_block
+    print(" [PASS] Optional RiskManager cooldown gate integrity verified!")
     
     # 2. Test Volume & Breakout settings
     assert settings.USE_ORB_BREAKOUT is True
@@ -375,7 +376,7 @@ def test_six_upgrades_end_to_end():
             trade_history=hist,
             session_date="17-Dec-2026"
         )
-        assert new_p["adx_min_threshold"] > 17.0 and new_p["cooldown_minutes"] >= 12
+        assert new_p["adx_min_threshold"] > 17.0 and new_p["cooldown_minutes"] == 0
 
         # 5. PaperExecutionEngine realistic tax estimate
         pe = PaperExecutionEngine(initial_capital=100000.0, journal_dir=tmpdir)

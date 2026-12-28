@@ -505,6 +505,7 @@ def main():
     print(f"\n[Bot Engine] Active trading loop started at {settings.get_now_ist().strftime('%H:%M:%S')} IST...")
     iteration = 1
     stale_holiday_scans = 0
+    last_traded_candle_ts = None
     current_day = settings.get_now_ist().date()
     risk_manager.restore_daily_state(paper_broker.trade_history, current_day, paper_broker.open_positions)
     if handoff_count == 0:
@@ -682,11 +683,15 @@ def main():
                         except Exception:
                             pass
 
-                        # B. Check for new signals ONLY on closed 5m candles (blocks intra-bar fakeouts)
+                        # B. Check for new signals ONLY on a fresh closed 5m candle (0-min cooldown, never double-enters same bar)
                         can_trade, reason = risk_manager.can_open_trade(len(paper_broker.open_positions), current_time=settings.get_now_ist())
                         if can_trade:
                             closed_df = get_closed_candles_df(df, now_ist=now_ist, bar_minutes=5)
-                            signal_data = opt_strategy.generate_option_signal(closed_df)
+                            latest_closed_ts = closed_df.index[-1] if (closed_df is not None and not closed_df.empty) else None
+                            if latest_closed_ts is not None and latest_closed_ts == last_traded_candle_ts:
+                                signal_data = None
+                            else:
+                                signal_data = opt_strategy.generate_option_signal(closed_df)
                             if signal_data is not None:
                                 contract = signal_data["instrument"]
                                 if contract not in paper_broker.open_positions:
@@ -718,6 +723,7 @@ def main():
                                         reason=signal_data["reason"],
                                         atr=signal_data["index_atr"]
                                     )
+                                    last_traded_candle_ts = latest_closed_ts
                                     risk_manager.increment_trade_count()
                                     pos["strike"] = signal_data.get("strike")
                                     pos["option_type"] = signal_data["option_type"]
